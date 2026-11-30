@@ -88,10 +88,82 @@ type Sample struct {
 // ToolCallsFromSteps projects the tool_call steps of a trajectory into a
 // flat []ToolCall in order. Used by metrics that only care about tool calls.
 func (s Sample) ToolCallsFromSteps() []ToolCall {
+	return toolCallsFromSteps(s.Steps)
+}
+
+// EffectiveSteps returns the trajectory steps metrics should evaluate.
+//
+// Steps is the canonical representation, but datasets may carry only the
+// convenience ToolCalls view or a multi-turn Turns conversation. To keep every
+// metric consistent (and to avoid silently scoring an empty trajectory), we
+// synthesize steps from those views when Steps is absent.
+func (s Sample) EffectiveSteps() []Step {
+	if len(s.Steps) > 0 {
+		return s.Steps
+	}
+	if len(s.Turns) > 0 {
+		return stepsFromTurns(s.Turns)
+	}
+	if len(s.ToolCalls) > 0 {
+		return stepsFromToolCalls(s.ToolCalls)
+	}
+	return nil
+}
+
+// AllToolCalls returns the tool calls of a sample in execution order.
+//
+// Precedence: tool_call steps > explicit ToolCalls > Turn.ToolCalls. Steps win
+// because ingest adapters populate both Steps and ToolCalls as a projection of
+// the same calls; merging them would double-count.
+func (s Sample) AllToolCalls() []ToolCall {
+	if calls := toolCallsFromSteps(s.EffectiveSteps()); len(calls) > 0 {
+		return calls
+	}
+	if len(s.ToolCalls) > 0 {
+		return s.ToolCalls
+	}
+	return nil
+}
+
+func toolCallsFromSteps(steps []Step) []ToolCall {
 	var out []ToolCall
-	for _, st := range s.Steps {
+	for _, st := range steps {
 		if st.Kind == StepToolCall && st.ToolCall != nil {
 			out = append(out, *st.ToolCall)
+		}
+	}
+	return out
+}
+
+func stepsFromToolCalls(calls []ToolCall) []Step {
+	out := make([]Step, 0, len(calls))
+	for i := range calls {
+		c := calls[i]
+		out = append(out, Step{Index: i, Kind: StepToolCall, ToolCall: &c})
+	}
+	return out
+}
+
+func stepsFromTurns(turns []Turn) []Step {
+	var out []Step
+	idx := 0
+	for _, t := range turns {
+		switch t.Role {
+		case "assistant":
+			for i := range t.ToolCalls {
+				c := t.ToolCalls[i]
+				out = append(out, Step{Index: idx, Kind: StepToolCall, ToolCall: &c})
+				idx++
+			}
+			if t.Content != "" {
+				out = append(out, Step{Index: idx, Kind: StepReasoning, Text: t.Content})
+				idx++
+			}
+		case "user":
+			if t.Content != "" {
+				out = append(out, Step{Index: idx, Kind: StepObservation, Text: t.Content})
+				idx++
+			}
 		}
 	}
 	return out
@@ -101,10 +173,11 @@ func (s Sample) ToolCallsFromSteps() []ToolCall {
 type Result struct {
 	Metric  string  `json:"metric"`
 	Passed  bool    `json:"passed"`
-	Score   float64 `json:"score"`              // normalized 0..1
-	Reason  string  `json:"reason,omitempty"`   // human-readable explanation
-	StepIdx int     `json:"step_idx,omitempty"` // optional: step located by a deterministic metric (for attribution)
-	Located bool    `json:"-"`                  // true when StepIdx was explicitly set by a locating metric
+	Score   float64 `json:"score"`             // normalized 0..1
+	Reason  string  `json:"reason,omitempty"`  // human-readable explanation
+	StepIdx int     `json:"step_idx"`          // step located by a metric, -1 when none
+	Located bool    `json:"located,omitempty"` // true when StepIdx was explicitly set by a locating metric
+	Skipped bool    `json:"skipped,omitempty"` // metric had no applicable input; excluded from summaries
 }
 
 // Report is the top-level outcome of evaluating a dataset with a set of

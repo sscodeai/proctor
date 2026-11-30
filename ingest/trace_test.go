@@ -99,6 +99,20 @@ func TestParseLangGraphTrace(t *testing.T) {
 	if !found[trajectory.StepReasoning] || !found[trajectory.StepToolCall] || !found[trajectory.StepObservation] {
 		t.Errorf("expected all step kinds, got %v", found)
 	}
+	// Step indices must be unique and monotonic.
+	seen := map[int]bool{}
+	for _, st := range s.Steps {
+		if seen[st.Index] {
+			t.Errorf("duplicate step index %d: %+v", st.Index, s.Steps)
+		}
+		seen[st.Index] = true
+	}
+	if s.Spans == nil {
+		t.Fatal("expected spans built from edges")
+	}
+	if s.Spans.Name != "Chat" || len(s.Spans.Children) != 1 || s.Spans.Children[0].Name != "get_user" {
+		t.Errorf("unexpected span tree: %+v", s.Spans)
+	}
 }
 
 func TestParseLangGraphNotTrace(t *testing.T) {

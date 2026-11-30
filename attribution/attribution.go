@@ -99,28 +99,18 @@ func (a Analyzer) Analyze(ctx context.Context, s trajectory.Sample, results []tr
 		})
 	}
 
-	// ③ Backtracking (TrajDebug): earliest deviation -> causal chain.
-	earliest := earliestDeviation(failures)
-	causalChain := []int{}
-	if earliest >= 0 {
-		causalChain = append(causalChain, earliest)
-		// Append later failing steps after the earliest, in order.
-		seen := map[int]bool{earliest: true}
-		for _, f := range failures {
-			if f.StepIndex > earliest && !seen[f.StepIndex] {
-				causalChain = append(causalChain, f.StepIndex)
-				seen[f.StepIndex] = true
-			}
-		}
-	}
-
 	// ④⑤ Root cause classification: rule mapping first, judge fallback.
 	root := classify(failures)
 
-	// Judge fallback: if no deterministic failure located but the run overall
-	// failed (e.g. task_completion), ask the judge for the most suspicious step.
+	// Judge fallback: if no deterministic rule located a cause but the run
+	// failed overall (e.g. task_completion), ask the judge for the most
+	// suspicious step and a best-effort category.
 	if root.Category == CauseUnknown && a.Judge != nil && hasFailure(results) {
 		if jr, err := a.judgeFallback(ctx, s); err == nil && jr.StepIndex >= 0 {
+			category := jr.Category
+			if category == "" {
+				category = CauseUnknown
+			}
 			failures = append(failures, FailureStep{
 				StepIndex:  jr.StepIndex,
 				StepKind:   stepKindOf(stepAt(s, jr.StepIndex)),
@@ -129,21 +119,20 @@ func (a Analyzer) Analyze(ctx context.Context, s trajectory.Sample, results []tr
 				Evidence: []Evidence{{
 					Source:    "judge",
 					Assertion: jr.Summary,
-					Detail:    fmt.Sprintf("confidence=%.2f", jr.Confidence),
+					Detail:    fmt.Sprintf("confidence=%.2f category=%s", jr.Confidence, category),
 				}},
 			})
-			sort.Slice(failures, func(i, j int) bool { return failures[i].StepIndex < failures[j].StepIndex })
-			root = RootCause{CauseUnknown, jr.Summary, jr.Confidence}
+			root = RootCause{Category: category, Detail: jr.Summary, Confidence: jr.Confidence}
 		}
 	}
 
-	// Sort failures by step index for a readable causal chain.
+	// Sort failures by step index, then derive the causal chain from the final
+	// failure set (including judge fallback).
 	sort.Slice(failures, func(i, j int) bool { return failures[i].StepIndex < failures[j].StepIndex })
-
 	return Attribution{
 		KeyFailures: failures,
 		RootCause:   root,
-		CausalChain: causalChain,
+		CausalChain: causalChain(failures),
 	}, nil
 }
 
@@ -152,31 +141,34 @@ type judgeResult struct {
 	StepIndex  int
 	Summary    string
 	Confidence float64
+	Category   RootCauseCategory
 }
 
 func (a Analyzer) judgeFallback(ctx context.Context, s trajectory.Sample) (judgeResult, error) {
 	prompt := fmt.Sprintf(
 		"Given the following agent trajectory, identify the single most suspicious step "+
 			"that caused the task to fail.\n\nTask: %s\n\nTrajectory steps:\n%s\n\n"+
-			"Return JSON: {\"step_index\": <int>, \"summary\": \"<short reason>\", \"confidence\": <0..1>}",
-		s.Input, formatSteps(s.Steps))
+			"Return JSON: {\"step_index\": <int>, \"summary\": \"<short reason>\", \"confidence\": <0..1>, "+
+			"\"category\": \"wrong_tool|bad_arguments|plan_deviation|missing_step|redundant_loop|insufficient_info|unknown\"}",
+		s.Input, formatSteps(s.EffectiveSteps()))
 	resp, err := a.Judge(ctx, prompt)
 	if err != nil {
 		return judgeResult{}, err
 	}
-	idx, summary, conf, err := parseJudgeJSON(resp)
+	idx, summary, conf, category, err := parseJudgeJSON(resp)
 	if err != nil {
 		return judgeResult{}, err
 	}
-	return judgeResult{StepIndex: idx, Summary: summary, Confidence: conf}, nil
+	return judgeResult{StepIndex: idx, Summary: summary, Confidence: conf, Category: category}, nil
 }
 
 // --- helpers ---
 
 func stepAt(s trajectory.Sample, idx int) *trajectory.Step {
-	for i := range s.Steps {
-		if s.Steps[i].Index == idx {
-			return &s.Steps[i]
+	steps := s.EffectiveSteps()
+	for i := range steps {
+		if steps[i].Index == idx {
+			return &steps[i]
 		}
 	}
 	return nil
@@ -189,14 +181,16 @@ func stepKindOf(st *trajectory.Step) trajectory.StepKind {
 	return st.Kind
 }
 
-func earliestDeviation(failures []FailureStep) int {
-	earliest := -1
+func causalChain(failures []FailureStep) []int {
+	chain := make([]int, 0, len(failures))
+	seen := map[int]bool{}
 	for _, f := range failures {
-		if earliest == -1 || f.StepIndex < earliest {
-			earliest = f.StepIndex
+		if !seen[f.StepIndex] {
+			chain = append(chain, f.StepIndex)
+			seen[f.StepIndex] = true
 		}
 	}
-	return earliest
+	return chain
 }
 
 func hasFailure(results []trajectory.Result) bool {
@@ -208,22 +202,35 @@ func hasFailure(results []trajectory.Result) bool {
 	return false
 }
 
+const (
+	constraintToolSet       = "expected tool set must be called exactly"
+	constraintNoLoop        = "no loops / repeated work"
+	constraintArguments     = "tool arguments must be correct and sufficient"
+	constraintPlanAdherence = "execution must follow the plan"
+	constraintPlanQuality   = "plan must be sound and complete"
+	constraintTaskComplete  = "task must be completed"
+	constraintMinimalSteps  = "steps must be minimal"
+	constraintToolUse       = "tools must be selected and used correctly"
+)
+
 func constraintFor(metric string) string {
 	switch metric {
 	case "tool_correctness":
-		return "expected tool set must be called exactly"
+		return constraintToolSet
 	case "agent_loop_detection":
-		return "no loops / repeated work"
+		return constraintNoLoop
 	case "argument_correctness":
-		return "tool arguments must be correct and sufficient"
+		return constraintArguments
 	case "plan_adherence":
-		return "execution must follow the plan"
+		return constraintPlanAdherence
 	case "plan_quality":
-		return "plan must be sound and complete"
+		return constraintPlanQuality
 	case "task_completion":
-		return "task must be completed"
+		return constraintTaskComplete
 	case "step_efficiency":
-		return "steps must be minimal"
+		return constraintMinimalSteps
+	case "tool_use":
+		return constraintToolUse
 	default:
 		return "unknown constraint"
 	}

@@ -28,6 +28,7 @@ type Cell struct {
 	MeanScore    float64 `json:"mean_score"`
 	Samples      int     `json:"samples"`
 	Passed       int     `json:"passed"`
+	Results      int     `json:"results"`
 	TopRootCause string  `json:"top_root_cause,omitempty"`
 	RCFrac       float64 `json:"root_cause_fraction,omitempty"` // fraction of failed samples with the top root cause
 }
@@ -94,16 +95,24 @@ func aggregate(e Entry) Cell {
 			}
 		}
 		for _, res := range s.Results {
+			if res.Skipped {
+				continue
+			}
 			scoreSum += res.Score
 		}
 	}
 	if c.Samples > 0 {
 		c.PassRate = float64(c.Passed) / float64(c.Samples)
-		// Mean across all metric results.
+		// Mean across all applicable metric results.
 		totalResults := 0
 		for _, s := range r.Samples {
-			totalResults += len(s.Results)
+			for _, res := range s.Results {
+				if !res.Skipped {
+					totalResults++
+				}
+			}
 		}
+		c.Results = totalResults
 		if totalResults > 0 {
 			c.MeanScore = scoreSum / float64(totalResults)
 		}
@@ -154,8 +163,12 @@ func (m Matrix) Best() (model string, passRate float64, meanScore float64) {
 		a := agg[c.Model]
 		a.passed += c.Passed
 		a.total += c.Samples
-		a.scoreSum += c.MeanScore * float64(c.Samples)
-		a.scoreN += c.Samples
+		weight := c.Results
+		if weight == 0 {
+			weight = c.Samples // reports produced before Result counts existed
+		}
+		a.scoreSum += c.MeanScore * float64(weight)
+		a.scoreN += weight
 		agg[c.Model] = a
 	}
 	best := ""

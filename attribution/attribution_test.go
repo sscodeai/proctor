@@ -157,4 +157,35 @@ func TestJudgeFallback(t *testing.T) {
 	if attr.RootCause.Confidence != 0.8 {
 		t.Errorf("expected confidence 0.8 from judge, got %.2f", attr.RootCause.Confidence)
 	}
+	if len(attr.CausalChain) != 1 || attr.CausalChain[0] != 1 {
+		t.Errorf("expected causal chain [1] after judge fallback, got %v", attr.CausalChain)
+	}
+}
+
+func TestAnalyzeMissingToolIsMissingStep(t *testing.T) {
+	s := trajectory.Sample{
+		Name:          "missing_tool",
+		Input:         "find orders",
+		ExpectedTools: []string{"get_user", "search_orders"},
+		Steps: []trajectory.Step{
+			{Index: 0, Kind: trajectory.StepToolCall, ToolCall: &trajectory.ToolCall{Name: "get_user"}},
+			{Index: 1, Kind: trajectory.StepObservation, Text: "user found"},
+		},
+	}
+	results, err := metrics.RunAll(context.Background(), s, []metrics.Metric{
+		metrics.Named("tool_correctness", agent.ToolCorrectness{}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attr, err := (Analyzer{}).Analyze(context.Background(), s, results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attr.RootCause.Category != CauseMissingStep {
+		t.Errorf("expected missing_step, got %s (%s)", attr.RootCause.Category, attr.RootCause.Detail)
+	}
+	if len(attr.CausalChain) == 0 {
+		t.Errorf("expected causal chain for missing tool, got %+v", attr)
+	}
 }

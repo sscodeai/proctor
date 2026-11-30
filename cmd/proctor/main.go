@@ -287,6 +287,7 @@ func buildJudge(wantJudge bool, cacheDir string, rps float64, meter *judge.Meter
 		if err != nil {
 			return nil, fmt.Errorf("create judge cache: %w", err)
 		}
+		c.Namespace = client.CacheNamespace()
 		j = c.Wrap(j)
 	}
 	return j, nil
@@ -311,6 +312,11 @@ func runEval(args []string) error {
 	if *parallel < 1 {
 		return fmt.Errorf("--parallel must be >= 1")
 	}
+	switch *format {
+	case "json", "markdown", "md":
+	default:
+		return fmt.Errorf("unknown format %q (json|markdown)", *format)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -321,6 +327,16 @@ func runEval(args []string) error {
 	}
 	if len(samples) == 0 {
 		return fmt.Errorf("dataset %q contains no samples", *dataset)
+	}
+	seenNames := map[string]int{}
+	for i := range samples {
+		if samples[i].Name == "" {
+			samples[i].Name = fmt.Sprintf("sample_%d", i)
+		}
+		if prev, ok := seenNames[samples[i].Name]; ok {
+			return fmt.Errorf("duplicate sample name %q at indices %d and %d", samples[i].Name, prev, i)
+		}
+		seenNames[samples[i].Name] = i
 	}
 
 	// Default cache dir when judge is on.
@@ -382,11 +398,7 @@ func runEval(args []string) error {
 	// Feed jobs.
 	go func() {
 		for i := range samples {
-			s := samples[i]
-			if s.Name == "" {
-				s.Name = fmt.Sprintf("sample_%d", i)
-			}
-			jobs <- sampleJob{idx: i, s: s}
+			jobs <- sampleJob{idx: i, s: samples[i]}
 		}
 		close(jobs)
 	}()
@@ -406,7 +418,7 @@ func runEval(args []string) error {
 		}
 		s := samples[res.idx]
 		perSample[s.Name] = res.results
-		stepsMap[s.Name] = s.Steps
+		stepsMap[s.Name] = s.EffectiveSteps()
 		if len(res.attr.KeyFailures) > 0 || res.attr.RootCause.Category != attribution.CauseUnknown {
 			a := res.attr
 			attribs[s.Name] = &a
@@ -414,6 +426,7 @@ func runEval(args []string) error {
 	}
 
 	r := report.Build(*commit, perSample, attribs, stepsMap)
+	report.FillMeta(&r, samples)
 
 	// Report usage.
 	if calls, _, inTok, outTok, cost := meter.Snapshot(); calls > 0 {
@@ -495,18 +508,24 @@ func runDiff(args []string) error {
 	}
 
 	// Summary counts.
-	regressed, fixed := 0, 0
+	regressed, fixed, removed, addedFailed := 0, 0, 0, 0
 	for _, it := range items {
-		if it.Change == "regressed" {
+		switch {
+		case it.Change == "regressed":
 			regressed++
-		}
-		if it.Change == "fixed" {
+		case it.Change == "fixed":
 			fixed++
+		case it.Change == "removed":
+			removed++
+		case it.Change == "added" && it.To == "FAIL":
+			addedFailed++
 		}
 	}
-	fmt.Fprintf(w, "\n%d regressed, %d fixed\n", regressed, fixed)
-	if regressed > 0 {
-		return fmt.Errorf("diff: %d regressed sample(s)", regressed)
+	fmt.Fprintf(w, "\n%d regressed, %d fixed, %d removed, %d added-and-failing\n",
+		regressed, fixed, removed, addedFailed)
+	if regressed > 0 || removed > 0 || addedFailed > 0 {
+		return fmt.Errorf("diff: %d regressed, %d removed, %d added-and-failing sample(s)",
+			regressed, removed, addedFailed)
 	}
 	return nil
 }

@@ -121,6 +121,35 @@ func TestCache(t *testing.T) {
 	}
 }
 
+func TestCacheNamespaceIsolation(t *testing.T) {
+	dir := t.TempDir()
+	c1, err := NewCache(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1.Namespace = "model-a"
+	c2, err := NewCache(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2.Namespace = "model-b"
+
+	calls := 0
+	inner := func(ctx context.Context, prompt string) (string, error) {
+		calls++
+		return `{"passed": true, "score": 1.0}`, nil
+	}
+	if _, err := c1.Wrap(inner)(context.Background(), "same prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c2.Wrap(inner)(context.Background(), "same prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Errorf("expected different namespaces to miss each other, got %d calls", calls)
+	}
+}
+
 func TestMeter(t *testing.T) {
 	m := &Meter{}
 	inner := fakeJudge(`{"passed": true, "score": 1.0}`)

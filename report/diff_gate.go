@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 )
 
 // DiffItem is one sample's status change between V1 and V2.
@@ -17,39 +18,52 @@ type DiffItem struct {
 
 // Diff compares two reports and classifies per-sample changes.
 func Diff(v1, v2 *Report) []DiffItem {
-	byName := map[string]SampleReport{}
-	for _, s := range v2.Samples {
-		byName[s.Sample] = s
-	}
 	fromName := map[string]SampleReport{}
 	for _, s := range v1.Samples {
 		fromName[s.Sample] = s
 	}
+	toName := map[string]SampleReport{}
+	for _, s := range v2.Samples {
+		toName[s.Sample] = s
+	}
+	names := map[string]bool{}
+	for n := range fromName {
+		names[n] = true
+	}
+	for n := range toName {
+		names[n] = true
+	}
+	ordered := make([]string, 0, len(names))
+	for n := range names {
+		ordered = append(ordered, n)
+	}
+	sort.Strings(ordered)
 
 	var out []DiffItem
-	for _, s2 := range v2.Samples {
-		s1, ok := fromName[s2.Sample]
-		if !ok {
-			out = append(out, DiffItem{Sample: s2.Sample, From: "-", To: status(s2.Passed), Change: "added"})
-			continue
-		}
-		change := "unchanged"
-		if s1.Passed != s2.Passed {
-			if s2.Passed {
-				change = "fixed"
-			} else {
-				change = "regressed"
+	for _, name := range ordered {
+		s1, in1 := fromName[name]
+		s2, in2 := toName[name]
+		switch {
+		case !in2:
+			out = append(out, DiffItem{Sample: name, From: status(s1.Passed), To: "-", Change: "removed"})
+		case !in1:
+			out = append(out, DiffItem{Sample: name, From: "-", To: status(s2.Passed), Change: "added"})
+		default:
+			change := "unchanged"
+			if s1.Passed != s2.Passed {
+				if s2.Passed {
+					change = "fixed"
+				} else {
+					change = "regressed"
+				}
 			}
+			rcChanged := s1.Attribution != nil && s2.Attribution != nil &&
+				s1.Attribution.RootCause.Category != s2.Attribution.RootCause.Category
+			out = append(out, DiffItem{
+				Sample: name, From: status(s1.Passed), To: status(s2.Passed),
+				Change: change, RootCauseChanged: rcChanged,
+			})
 		}
-		rcChanged := false
-		if s1.Attribution != nil && s2.Attribution != nil &&
-			s1.Attribution.RootCause.Category != s2.Attribution.RootCause.Category {
-			rcChanged = true
-		}
-		out = append(out, DiffItem{
-			Sample: s2.Sample, From: status(s1.Passed), To: status(s2.Passed),
-			Change: change, RootCauseChanged: rcChanged,
-		})
 	}
 	return out
 }
@@ -79,18 +93,32 @@ func (g Gate) Evaluate(r *Report) (bool, []string) {
 		failures = append(failures, fmt.Sprintf("pass rate %.0f%% < min %.0f%%", rate*100, g.MinPassRate*100))
 	}
 
-	// Per-metric checks (only when Metrics is explicitly non-empty).
-	if len(g.Metrics) > 0 {
-		for _, ms := range r.Summary {
-			if !contains(g.Metrics, ms.Metric) {
-				continue
-			}
-			if ms.PassRate < 1.0 {
-				failures = append(failures, fmt.Sprintf("%s pass rate %.0f%%", ms.Metric, ms.PassRate*100))
-			}
-			if min, ok := g.MinScores[ms.Metric]; ok && ms.MeanScore < min {
-				failures = append(failures, fmt.Sprintf("%s mean score %.2f < %.2f", ms.Metric, ms.MeanScore, min))
-			}
+	byMetric := map[string]MetricSummary{}
+	for _, ms := range r.Summary {
+		byMetric[ms.Metric] = ms
+	}
+
+	// Metrics explicitly listed must exist and pass every sample.
+	for _, name := range g.Metrics {
+		ms, ok := byMetric[name]
+		if !ok {
+			failures = append(failures, fmt.Sprintf("%s missing from report", name))
+			continue
+		}
+		if ms.PassRate < 1.0 {
+			failures = append(failures, fmt.Sprintf("%s pass rate %.0f%%", ms.Metric, ms.PassRate*100))
+		}
+	}
+
+	// Per-metric minimum mean scores are independent of the Metrics list.
+	for name, min := range g.MinScores {
+		ms, ok := byMetric[name]
+		if !ok {
+			failures = append(failures, fmt.Sprintf("%s missing from report (min score %.2f)", name, min))
+			continue
+		}
+		if ms.MeanScore < min {
+			failures = append(failures, fmt.Sprintf("%s mean score %.2f < %.2f", ms.Metric, ms.MeanScore, min))
 		}
 	}
 	return len(failures) == 0, failures
@@ -106,6 +134,9 @@ func LoadReport(path string) (*Report, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err
 	}
+	if r.Schema != Schema {
+		return nil, fmt.Errorf("unexpected report schema %q (want %q)", r.Schema, Schema)
+	}
 	return &r, nil
 }
 
@@ -114,13 +145,4 @@ func status(passed bool) string {
 		return "PASS"
 	}
 	return "FAIL"
-}
-
-func contains(ss []string, s string) bool {
-	for _, x := range ss {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

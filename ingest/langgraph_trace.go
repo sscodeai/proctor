@@ -61,7 +61,8 @@ func langGraphTraceToSample(tr langGraphTrace) trajectory.Sample {
 		ExpectedTools: tr.ExpectedTools,
 	}
 
-	for i, n := range tr.Nodes {
+	idx := 0
+	for _, n := range tr.Nodes {
 		switch n.Type {
 		case "tool":
 			args := map[string]any{}
@@ -70,19 +71,22 @@ func langGraphTraceToSample(tr langGraphTrace) trajectory.Sample {
 			}
 			call := trajectory.ToolCall{Name: n.Name, Args: args, Output: n.Output}
 			s.Steps = append(s.Steps, trajectory.Step{
-				Index:    i,
+				Index:    idx,
 				Kind:     trajectory.StepToolCall,
 				ToolCall: &call,
 			})
 			s.ToolCalls = append(s.ToolCalls, call)
-			// Tool output as observation.
+			idx++
+			// Tool output as observation. Use a monotonic counter: deriving it
+			// from the node index collides with the next node.
 			if n.Output != "" {
 				s.Steps = append(s.Steps, trajectory.Step{
-					Index:  i + 1,
+					Index:  idx,
 					Kind:   trajectory.StepObservation,
 					Text:   n.Output,
 					SpanID: n.ID,
 				})
+				idx++
 			}
 		default: // llm / agent → reasoning step
 			text := n.Output
@@ -90,18 +94,79 @@ func langGraphTraceToSample(tr langGraphTrace) trajectory.Sample {
 				text = n.Name
 			}
 			s.Steps = append(s.Steps, trajectory.Step{
-				Index:  i,
+				Index:  idx,
 				Kind:   trajectory.StepReasoning,
 				Text:   text,
 				SpanID: n.ID,
 			})
+			idx++
 		}
 	}
 
+	s.Spans = buildLangGraphSpans(tr)
 	if s.Name == "" {
 		s.Name = "langgraph_trace"
 	}
 	return s
+}
+
+// buildLangGraphSpans reconstructs the node/edge graph for call-graph cycle
+// detection. Without edges, nodes are attached under a synthetic root.
+func buildLangGraphSpans(tr langGraphTrace) *trajectory.Span {
+	if len(tr.Nodes) == 0 {
+		return nil
+	}
+	byID := map[string]langGraphNode{}
+	for _, n := range tr.Nodes {
+		byID[n.ID] = n
+	}
+	children := map[string][]string{}
+	hasParent := map[string]bool{}
+	for _, e := range tr.Edges {
+		if _, ok := byID[e[0]]; !ok {
+			continue
+		}
+		if _, ok := byID[e[1]]; !ok {
+			continue
+		}
+		children[e[0]] = append(children[e[0]], e[1])
+		hasParent[e[1]] = true
+	}
+
+	var roots []string
+	for _, n := range tr.Nodes {
+		if !hasParent[n.ID] {
+			roots = append(roots, n.ID)
+		}
+	}
+	if len(roots) == 0 {
+		roots = []string{tr.Nodes[0].ID}
+	}
+
+	var build func(id string, path map[string]bool, depth int) trajectory.Span
+	build = func(id string, path map[string]bool, depth int) trajectory.Span {
+		n := byID[id]
+		sp := trajectory.Span{Type: n.Type, Name: n.Name, Input: n.Input, Output: n.Output}
+		if depth > 100 || path[id] {
+			return sp
+		}
+		path[id] = true
+		defer delete(path, id)
+		for _, childID := range children[id] {
+			sp.Children = append(sp.Children, build(childID, path, depth+1))
+		}
+		return sp
+	}
+
+	if len(roots) == 1 && len(tr.Edges) > 0 {
+		root := build(roots[0], map[string]bool{}, 0)
+		return &root
+	}
+	root := trajectory.Span{Type: "graph", Name: tr.Name}
+	for _, id := range roots {
+		root.Children = append(root.Children, build(id, map[string]bool{}, 0))
+	}
+	return &root
 }
 
 // traceToSampleError is a helper for consistent errors (kept for tests).

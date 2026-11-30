@@ -52,6 +52,21 @@ func TestBuildAndWriteJSON(t *testing.T) {
 	}
 }
 
+func TestSkippedMetricExcludedFromSummary(t *testing.T) {
+	r := Build("v1", map[string][]trajectory.Result{
+		"s1": {
+			{Metric: "tool_correctness", Passed: true, Score: 1, Skipped: true},
+			{Metric: "agent_loop_detection", Passed: true, Score: 1},
+		},
+	}, nil, nil)
+	if len(r.Summary) != 1 || r.Summary[0].Metric != "agent_loop_detection" {
+		t.Fatalf("skipped metric must not appear in summary: %+v", r.Summary)
+	}
+	if r.Failed {
+		t.Error("skipped metric must not fail the report")
+	}
+}
+
 func TestWriteMarkdown(t *testing.T) {
 	perSample := map[string][]trajectory.Result{
 		"s1": {

@@ -8,10 +8,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"html/template"
-	"io"
 	"net/http"
-	"sort"
 	"strings"
 
 	"github.com/sscodeai/proctor/report"
@@ -36,11 +33,25 @@ func (s *Server) Handler() http.Handler {
 	if base == "" {
 		base = "/"
 	}
+	base = strings.TrimSuffix(base, "/")
+	if base == "" {
+		base = "/"
+	}
 	mux.HandleFunc(base+"api/report", s.handleReport)
 	mux.HandleFunc(base+"api/diff", s.handleDiff)
-	// Static assets (embedded).
-	mux.Handle(base+"static/", http.FileServer(http.FS(staticFS)))
+	// Static assets (embedded). Strip the proxy prefix so the embedded
+	// "static/..." paths resolve under a non-root BasePath too.
+	var staticHandler http.Handler = http.FileServer(http.FS(staticFS))
+	if base != "/" {
+		staticHandler = http.StripPrefix(base, staticHandler)
+	}
+	mux.Handle(base+"static/", staticHandler)
 	mux.HandleFunc(base, s.handleIndex)
+	if base != "/" {
+		// Also accept the trailing-slash form (e.g. /proctor/) so a reverse
+		// proxy prefix doesn't 404 the index page.
+		mux.HandleFunc(base+"/", s.handleIndex)
+	}
 	return mux
 }
 
@@ -78,26 +89,3 @@ func writeJSON(w http.ResponseWriter, v any) {
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
 }
-
-// renderStepLine is a helper for the frontend template (kept here for tests).
-func renderStepLine(kind, text, tool string) string {
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("<span class=\"step-kind step-%s\">%s</span> ", kind, kind))
-	if tool != "" {
-		b.WriteString(fmt.Sprintf("<code>%s</code> ", tool))
-	}
-	b.WriteString(template.HTMLEscapeString(text))
-	return b.String()
-}
-
-// sortedSampleNames returns sample names in report order.
-func sortedSampleNames(rep *report.Report) []string {
-	names := make([]string, 0, len(rep.Samples))
-	for _, s := range rep.Samples {
-		names = append(names, s.Sample)
-	}
-	sort.Strings(names)
-	return names
-}
-
-var _ = io.Discard // placeholder to keep io import if unused later

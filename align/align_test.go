@@ -1,7 +1,9 @@
 package align
 
 import (
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -117,5 +119,14 @@ func TestSmallSample(t *testing.T) {
 	}
 	if ma.Accuracy != 1.0 {
 		t.Errorf("expected accuracy 1.0, got %.2f", ma.Accuracy)
+	}
+
+	// Those NaN values must encode as null, not fail JSON marshalling.
+	b, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatalf("marshal align report: %v", err)
+	}
+	if !strings.Contains(string(b), `"pearson":null`) || !strings.Contains(string(b), `"kappa":null`) {
+		t.Errorf("expected null for undefined correlation: %s", b)
 	}
 }

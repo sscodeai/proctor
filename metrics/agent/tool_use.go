@@ -20,11 +20,8 @@ type ToolUse struct {
 func (m ToolUse) Name() string { return "tool_use" }
 
 func (m ToolUse) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.Result, error) {
-	if len(s.Turns) == 0 {
-		// Fall back to single-turn trajectory if no turns provided.
-		if len(s.ToolCallsFromSteps()) == 0 {
-			return trajectory.Result{Metric: "tool_use", Passed: true, Score: 1, Reason: "no turns (skipped)"}, nil
-		}
+	if len(s.Turns) == 0 && len(s.AllToolCalls()) == 0 {
+		return trajectory.Result{Metric: "tool_use", Passed: true, Score: 1, Reason: "no turns (skipped)", StepIdx: -1, Skipped: true}, nil
 	}
 
 	prompt := m.buildPrompt(s)
@@ -62,13 +59,26 @@ func (m ToolUse) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.
 func (m ToolUse) buildPrompt(s trajectory.Sample) string {
 	var b []byte
 	b = append(b, []byte("Evaluate the multi-turn tool usage of this conversation.\n\nTask: "+s.Input+"\n\nConversation:\n")...)
-	for i, t := range s.Turns {
-		line := fmt.Sprintf("[%d] %s: %s", i, t.Role, t.Content)
-		if len(t.ToolCalls) > 0 {
-			args, _ := json.Marshal(t.ToolCalls)
-			line += fmt.Sprintf(" (tools: %s)", args)
+	if len(s.Turns) > 0 {
+		for i, t := range s.Turns {
+			line := fmt.Sprintf("[%d] %s: %s", i, t.Role, t.Content)
+			if len(t.ToolCalls) > 0 {
+				args, _ := json.Marshal(t.ToolCalls)
+				line += fmt.Sprintf(" (tools: %s)", args)
+			}
+			b = append(b, []byte(line+"\n")...)
 		}
-		b = append(b, []byte(line+"\n")...)
+	} else {
+		// Single-turn trajectory fallback: render steps, not an empty
+		// conversation.
+		for _, st := range s.EffectiveSteps() {
+			line := fmt.Sprintf("[%d] %s: %s", st.Index, st.Kind, st.Text)
+			if st.ToolCall != nil {
+				args, _ := json.Marshal(st.ToolCall)
+				line += fmt.Sprintf(" (tool: %s)", args)
+			}
+			b = append(b, []byte(line+"\n")...)
+		}
 	}
 	b = append(b, []byte("\nReturn JSON:\n{\n\"tool_selection\": {\"passed\": bool, \"score\": <0..1>, \"reason\": \"<short>\"},\n\"argument_correctness\": {\"passed\": bool, \"score\": <0..1>, \"reason\": \"<short>\"}\n}")...)
 	return string(b)

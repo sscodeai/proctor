@@ -99,6 +99,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 					Index:    stepIdx,
 					Kind:     trajectory.StepToolCall,
 					ToolCall: &call,
+					SpanID:   tc.ID,
 				})
 				s.ToolCalls = append(s.ToolCalls, call)
 				stepIdx++
@@ -114,23 +115,34 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 				stepIdx++
 			}
 		case "tool":
-			// Tool result becomes an observation step.
+			// Tool result becomes an observation step. SpanID carries the
+			// originating tool_call_id so it can be matched back to the call.
 			s.Steps = append(s.Steps, trajectory.Step{
-				Index: stepIdx,
-				Kind:  trajectory.StepObservation,
-				Text:  msg.Content,
+				Index:  stepIdx,
+				Kind:   trajectory.StepObservation,
+				Text:   msg.Content,
+				SpanID: msg.ToolCallID,
 			})
 			stepIdx++
 		}
 	}
 
 	// Build Turns view.
-	var curTurn *trajectory.Turn
+	turnByCallID := map[string]int{}
+	currentTurn := -1
 	for _, msg := range tr.Messages {
 		switch msg.Role {
+		case "system":
+			if s.Meta == nil {
+				s.Meta = map[string]string{}
+			}
+			if s.Meta["system"] != "" {
+				s.Meta["system"] += "\n"
+			}
+			s.Meta["system"] += msg.Content
 		case "user":
 			s.Turns = append(s.Turns, trajectory.Turn{Role: "user", Content: msg.Content})
-			curTurn = nil
+			currentTurn = -1
 		case "assistant":
 			t := trajectory.Turn{Role: "assistant", Content: msg.Content}
 			for _, tc := range msg.ToolCalls {
@@ -141,11 +153,21 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 				t.ToolCalls = append(t.ToolCalls, trajectory.ToolCall{Name: tc.Function.Name, Args: args, Type: tc.Type})
 			}
 			s.Turns = append(s.Turns, t)
-			curTurn = &s.Turns[len(s.Turns)-1]
+			currentTurn = len(s.Turns) - 1
+			for _, tc := range msg.ToolCalls {
+				if tc.ID != "" {
+					turnByCallID[tc.ID] = currentTurn
+				}
+			}
 		case "tool":
-			// Attach tool result to the previous assistant turn as observation.
-			if curTurn != nil {
-				curTurn.Content += " [tool: " + msg.Content + "]"
+			// Attach the result to the assistant turn that made the call, not
+			// blindly to the most recent turn (parallel/interleaved calls).
+			idx := currentTurn
+			if mapped, ok := turnByCallID[msg.ToolCallID]; ok {
+				idx = mapped
+			}
+			if idx >= 0 && idx < len(s.Turns) {
+				s.Turns[idx].Content += " [tool: " + msg.Content + "]"
 			}
 		}
 	}

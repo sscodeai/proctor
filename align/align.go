@@ -14,6 +14,7 @@
 package align
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 )
@@ -33,7 +34,7 @@ type MetricAlign struct {
 	Pearson       float64 `json:"pearson"`   // -1..1, NaN if n<2 or zero variance
 	Kappa         float64 `json:"kappa"`     // Cohen's kappa, -1..1
 	Accuracy      float64 `json:"accuracy"`  // binary agreement fraction
-	Precision     float64 `json:"precision"` // judge-pass given human-pass
+	Precision     float64 `json:"precision"` // human-pass given judge-pass
 	Recall        float64 `json:"recall"`    // judge detects human-passes
 	F1            float64 `json:"f1"`
 	Bias          float64 `json:"bias"` // mean(judge - human), >0 judge too lenient
@@ -76,6 +77,7 @@ func Align(pairs []Pair, threshold float64) Report {
 	// Overall across all pairs (all metrics pooled).
 	if len(allPairs) > 0 {
 		rep.Overall = computeMetricAlign(allPairs, threshold)
+		rep.Overall.Metric = "overall"
 	}
 	return rep
 }
@@ -189,4 +191,27 @@ func (ma MetricAlign) Format() string {
 	return fmt.Sprintf(
 		"  %-24s n=%-3d pearson=%-7s kappa=%-7s acc=%.2f prec=%.2f recall=%.2f f1=%.2f bias=%+.3f",
 		ma.Metric, ma.N, pearson, kappa, ma.Accuracy, ma.Precision, ma.Recall, ma.F1, ma.Bias)
+}
+
+// MarshalJSON encodes undefined correlations (NaN) as null. encoding/json
+// rejects NaN, which used to make `proctor align` fail on small samples or
+// perfect agreement.
+func (ma MetricAlign) MarshalJSON() ([]byte, error) {
+	type Alias MetricAlign
+	return json.Marshal(struct {
+		Alias
+		Pearson *float64 `json:"pearson"`
+		Kappa   *float64 `json:"kappa"`
+	}{
+		Alias:   Alias(ma),
+		Pearson: finitePtr(ma.Pearson),
+		Kappa:   finitePtr(ma.Kappa),
+	})
+}
+
+func finitePtr(f float64) *float64 {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil
+	}
+	return &f
 }

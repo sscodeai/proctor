@@ -27,14 +27,15 @@ func (ToolCorrectness) Name() string { return "tool_correctness" }
 func (ToolCorrectness) Evaluate(_ context.Context, s trajectory.Sample) (trajectory.Result, error) {
 	if len(s.ExpectedTools) == 0 {
 		return trajectory.Result{
-			Metric: "tool_correctness",
-			Passed: true,
-			Score:  1,
-			Reason: "no expected tools (skipped)",
+			Metric:  "tool_correctness",
+			Passed:  true,
+			Score:   1,
+			Reason:  "no expected tools (skipped)",
+			Skipped: true,
 		}, nil
 	}
 
-	actual := toolNames(s.ToolCallsFromSteps())
+	actual := toolNames(s.AllToolCalls())
 	expected := make(map[string]struct{}, len(s.ExpectedTools))
 	for _, t := range s.ExpectedTools {
 		expected[t] = struct{}{}
@@ -91,13 +92,24 @@ func (ToolCorrectness) Evaluate(_ context.Context, s trajectory.Sample) (traject
 		for _, e := range extra {
 			extraSet[e] = struct{}{}
 		}
-		for _, st := range s.Steps {
+		for _, st := range s.EffectiveSteps() {
 			if st.Kind == trajectory.StepToolCall && st.ToolCall != nil {
 				if _, ok := extraSet[st.ToolCall.Name]; ok {
 					stepIdx = st.Index
 					break
 				}
 			}
+		}
+	}
+	// Missing tools leave no offending step. Locate the end of the trajectory
+	// so attribution still has a concrete anchor (the missing call should have
+	// happened by there).
+	if stepIdx < 0 && len(missing) > 0 {
+		steps := s.EffectiveSteps()
+		if len(steps) > 0 {
+			stepIdx = steps[len(steps)-1].Index
+		} else {
+			stepIdx = 0
 		}
 	}
 

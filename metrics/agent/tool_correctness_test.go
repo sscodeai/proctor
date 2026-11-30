@@ -114,3 +114,41 @@ func TestToolCorrectnessUsesStepsProjection(t *testing.T) {
 		t.Errorf("expected pass via steps projection, got %+v", r)
 	}
 }
+
+func TestToolCorrectnessUsesTurns(t *testing.T) {
+	s := trajectory.Sample{
+		ExpectedTools: []string{"get_order", "process_refund"},
+		Turns: []trajectory.Turn{
+			{Role: "user", Content: "refund"},
+			{Role: "assistant", ToolCalls: []trajectory.ToolCall{{Name: "get_order"}}},
+			{Role: "assistant", ToolCalls: []trajectory.ToolCall{{Name: "process_refund"}}},
+		},
+	}
+	r, err := ToolCorrectness{}.Evaluate(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed || r.Score != 1 {
+		t.Errorf("expected pass via turns projection, got %+v", r)
+	}
+}
+
+func TestToolCorrectnessMissingOnlyLocatesEnd(t *testing.T) {
+	s := trajectory.Sample{
+		ExpectedTools: []string{"get_order", "process_refund"},
+		Steps: []trajectory.Step{
+			mkStep(0, trajectory.StepToolCall, "", toolCall("get_order", nil)),
+			mkStep(1, trajectory.StepObservation, "order found", nil),
+		},
+	}
+	r, err := ToolCorrectness{}.Evaluate(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatalf("expected fail, got %+v", r)
+	}
+	if !r.Located || r.StepIdx != 1 {
+		t.Errorf("expected missing tool located at last step 1, got idx=%d located=%v", r.StepIdx, r.Located)
+	}
+}

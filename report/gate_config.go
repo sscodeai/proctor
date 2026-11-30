@@ -43,72 +43,83 @@ func jsonUnmarshalGate(data []byte, g *Gate) error {
 // parseYAMLGate parses the minimal YAML subset into a Gate.
 func parseYAMLGate(s string) (Gate, error) {
 	var g Gate
-	lines := strings.Split(s, "\n")
+	section := ""
 
-	// First pass: find list items under "metrics:".
-	metricsMode := false
-	for _, raw := range lines {
+	for lineNo, raw := range strings.Split(s, "\n") {
 		line := strings.TrimRight(raw, " \t")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		if strings.HasPrefix(line, "\t") {
+			return Gate{}, fmt.Errorf("line %d: tabs are not supported for indentation", lineNo+1)
+		}
 		indent := len(line) - len(strings.TrimLeft(line, " "))
+
 		if indent == 0 {
-			metricsMode = false
-		}
-		if metricsMode && strings.HasPrefix(trimmed, "- ") {
-			g.Metrics = append(g.Metrics, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
-			continue
-		}
-		if strings.HasSuffix(trimmed, ":") {
-			key := strings.TrimSuffix(trimmed, ":")
-			if key == "metrics" {
-				metricsMode = true
+			section = ""
+			idx := strings.Index(trimmed, ":")
+			if idx < 0 {
+				return Gate{}, fmt.Errorf("line %d: expected key: value", lineNo+1)
+			}
+			key := strings.TrimSpace(trimmed[:idx])
+			val := strings.TrimSpace(trimmed[idx+1:])
+			switch key {
+			case "metrics":
+				if val != "" {
+					return Gate{}, fmt.Errorf("line %d: metrics must be a block list", lineNo+1)
+				}
+				section = "metrics"
+			case "min_scores":
+				if val != "" {
+					return Gate{}, fmt.Errorf("line %d: min_scores must be a block mapping", lineNo+1)
+				}
+				section = "min_scores"
+			case "min_pass_rate":
+				if val == "" {
+					return Gate{}, fmt.Errorf("line %d: min_pass_rate needs a value", lineNo+1)
+				}
+				f, err := strconv.ParseFloat(val, 64)
+				if err != nil {
+					return Gate{}, fmt.Errorf("line %d: min_pass_rate: %v", lineNo+1, err)
+				}
+				g.MinPassRate = f
+			default:
+				return Gate{}, fmt.Errorf("line %d: unknown key %q", lineNo+1, key)
 			}
 			continue
 		}
-	}
 
-	// Second pass: scalar keys and nested min_scores.
-	minScoresMode := false
-	for _, raw := range lines {
-		line := strings.TrimRight(raw, " \t")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "- ") {
-			continue
-		}
-		idx := strings.Index(trimmed, ":")
-		if idx < 0 {
-			continue
-		}
-		key := strings.TrimSpace(trimmed[:idx])
-		val := strings.TrimSpace(trimmed[idx+1:])
-
-		if key == "min_scores" {
-			minScoresMode = true
-			continue
-		}
-		if minScoresMode && key != "" && val != "" {
+		switch section {
+		case "metrics":
+			if !strings.HasPrefix(trimmed, "- ") {
+				return Gate{}, fmt.Errorf("line %d: metrics entries must start with '- '", lineNo+1)
+			}
+			name := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			if name == "" {
+				return Gate{}, fmt.Errorf("line %d: empty metric name", lineNo+1)
+			}
+			g.Metrics = append(g.Metrics, name)
+		case "min_scores":
+			idx := strings.Index(trimmed, ":")
+			if idx < 0 {
+				return Gate{}, fmt.Errorf("line %d: expected metric: score", lineNo+1)
+			}
+			key := strings.TrimSpace(trimmed[:idx])
+			val := strings.TrimSpace(trimmed[idx+1:])
+			if key == "" || val == "" {
+				return Gate{}, fmt.Errorf("line %d: expected metric: score", lineNo+1)
+			}
+			f, err := strconv.ParseFloat(val, 64)
+			if err != nil {
+				return Gate{}, fmt.Errorf("line %d: min_scores.%s: %v", lineNo+1, key, err)
+			}
 			if g.MinScores == nil {
 				g.MinScores = map[string]float64{}
 			}
-			f, err := strconv.ParseFloat(val, 64)
-			if err != nil {
-				return Gate{}, fmt.Errorf("min_scores.%s: %v", key, err)
-			}
 			g.MinScores[key] = f
-			continue
-		}
-		minScoresMode = false
-
-		switch key {
-		case "min_pass_rate":
-			f, err := strconv.ParseFloat(val, 64)
-			if err != nil {
-				return Gate{}, fmt.Errorf("min_pass_rate: %v", err)
-			}
-			g.MinPassRate = f
+		default:
+			return Gate{}, fmt.Errorf("line %d: unexpected indented line %q", lineNo+1, trimmed)
 		}
 	}
 	return g, nil

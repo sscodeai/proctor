@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +30,12 @@ type Options struct {
 	APIKey  string
 	Model   string
 	Timeout time.Duration // default 60s
-	// MaxTokens caps the judge response (default 1024).
+	// MaxTokens caps the judge response (default 2048).
 	MaxTokens int
-	// Temperature (default 0).
+	// Temperature (default 0, sent explicitly).
 	Temperature float64
+	// MaxRetries is the number of retries for 429/5xx/network errors.
+	MaxRetries int // default 3
 }
 
 // Client is a thin OpenAI-compatible chat client that exposes a JudgeFunc.
@@ -65,10 +68,18 @@ func New(opts Options) (*Client, error) {
 	if opts.MaxTokens == 0 {
 		opts.MaxTokens = 2048
 	}
+	if opts.MaxRetries <= 0 {
+		opts.MaxRetries = 3
+	}
 	return &Client{
 		opts: opts,
 		http: &http.Client{Timeout: opts.Timeout},
 	}, nil
+}
+
+// CacheNamespace scopes judge cache entries to this endpoint/model/config.
+func (c *Client) CacheNamespace() string {
+	return fmt.Sprintf("%s|%s|temp=%.4f", c.opts.BaseURL, c.opts.Model, c.opts.Temperature)
 }
 
 // Judge returns a metrics/judge.JudgeFunc bound to this client.
@@ -81,7 +92,7 @@ func (c *Client) Judge() judge.JudgeFunc {
 type chatRequest struct {
 	Model       string        `json:"model"`
 	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature,omitempty"`
+	Temperature float64       `json:"temperature"`
 	MaxTokens   int           `json:"max_tokens,omitempty"`
 }
 
@@ -92,9 +103,11 @@ type chatMessage struct {
 
 type chatResponse struct {
 	Choices []struct {
-		Message struct {
-			Content   string `json:"content"`
-			Reasoning string `json:"reasoning"`
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
+			Content          string `json:"content"`
+			Reasoning        string `json:"reasoning"`
+			ReasoningContent string `json:"reasoning_content"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage *struct {
@@ -120,55 +133,119 @@ func (c *Client) chat(ctx context.Context, prompt string) (string, error) {
 
 	base := strings.TrimSuffix(c.opts.BaseURL, "/")
 	url := base + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.opts.APIKey)
 
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("chat request: %w", err)
-	}
-	defer resp.Body.Close()
+	attempts := c.opts.MaxRetries + 1
+	var lastErr error
+	retryAfter := time.Duration(0)
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("chat API %d: %s", resp.StatusCode, truncate(string(data), 200))
-	}
-
-	var parsed chatResponse
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", fmt.Errorf("parse chat response: %w", err)
-	}
-	if parsed.Error != nil {
-		return "", fmt.Errorf("chat API error: %s (%s)", parsed.Error.Message, parsed.Error.Type)
-	}
-	if len(parsed.Choices) == 0 {
-		return "", fmt.Errorf("chat API: empty choices")
-	}
-
-	if parsed.Usage != nil {
-		c.mu.Lock()
-		c.last = judge.Usage{
-			InputTokens:  parsed.Usage.PromptTokens,
-			OutputTokens: parsed.Usage.CompletionTokens,
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			delay := retryDelay(attempt, retryAfter)
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
 		}
-		c.mu.Unlock()
-	}
 
-	content := parsed.Choices[0].Message.Content
-	// Some reasoning models (e.g. deepseek-v4-flash via some gateways) put
-	// the answer inside `reasoning` and leave content empty. The reasoning
-	// field mixes prose with the final JSON — extract just the JSON object.
-	if strings.TrimSpace(content) == "" {
-		content = extractJSONFromText(parsed.Choices[0].Message.Reasoning)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+c.opts.APIKey)
+
+		resp, err := c.http.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("chat request: %w", err)
+			continue
+		}
+
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+		resp.Body.Close()
+
+		if readErr != nil {
+			lastErr = fmt.Errorf("read response: %w", readErr)
+			continue
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("chat API %d: %s", resp.StatusCode, truncate(string(data), 200))
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("chat API %d: %s", resp.StatusCode, truncate(string(data), 200))
+		}
+
+		var parsed chatResponse
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return "", fmt.Errorf("parse chat response: %w", err)
+		}
+		if parsed.Error != nil {
+			return "", fmt.Errorf("chat API error: %s (%s)", parsed.Error.Message, parsed.Error.Type)
+		}
+		if len(parsed.Choices) == 0 {
+			return "", fmt.Errorf("chat API: empty choices")
+		}
+
+		if parsed.Usage != nil {
+			c.mu.Lock()
+			c.last = judge.Usage{
+				InputTokens:  parsed.Usage.PromptTokens,
+				OutputTokens: parsed.Usage.CompletionTokens,
+			}
+			c.mu.Unlock()
+		}
+
+		choice := parsed.Choices[0]
+		if choice.FinishReason == "length" {
+			return "", fmt.Errorf("chat API: response truncated (finish_reason=length); increase MaxTokens")
+		}
+		content := choice.Message.Content
+		// Some reasoning models put the answer inside `reasoning` or
+		// `reasoning_content` and leave content empty. Extract just the JSON.
+		if strings.TrimSpace(content) == "" {
+			content = extractJSONFromText(firstNonEmpty(choice.Message.Reasoning, choice.Message.ReasoningContent))
+		}
+		return content, nil
 	}
-	return content, nil
+	return "", lastErr
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// retryDelay returns exponential backoff, honoring a Retry-After hint.
+func retryDelay(attempt int, retryAfter time.Duration) time.Duration {
+	if retryAfter > 0 {
+		return retryAfter
+	}
+	delay := time.Duration(500*(1<<uint(attempt-1))) * time.Millisecond
+	if delay > 5*time.Second {
+		delay = 5 * time.Second
+	}
+	return delay
+}
+
+func parseRetryAfter(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // extractJSONFromText finds the first JSON OBJECT inside a text blob

@@ -94,15 +94,15 @@ async function load() {
     render(rep);
   } catch (e) {
     document.getElementById('content').innerHTML =
-      '<div class="error">Failed to load report: ' + e.message +
+      '<div class="error">Failed to load report: ' + esc(e.message) +
       '<br><br>Run <code>proctor eval --dataset ... --out report.json</code> to generate a report, then start the serve command pointing at it.</div>';
   }
 }
 
 function esc(s) {
-  const div = document.createElement('div');
-  div.textContent = s == null ? '' : String(s);
-  return div.innerHTML;
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
 }
 
 function badge(passed) {
@@ -156,10 +156,10 @@ function render(rep) {
         ' (confidence ' + a.root_cause.confidence.toFixed(2) + ')' +
         (a.root_cause.detail ? ' — ' + esc(a.root_cause.detail) : '') + '</div>';
       if (a.causal_chain && a.causal_chain.length) {
-        html += '<div class="chain">Causal chain: ' + a.causal_chain.map(i => 'step ' + i).join(' → ') + '</div>';
+        html += '<div class="chain">Causal chain: ' + a.causal_chain.map(i => 'step ' + esc(i)).join(' → ') + '</div>';
       }
       for (const f of a.key_failures || []) {
-        html += '<div class="failure"><span class="fstep">Step ' + f.step_index + ' (' + esc(f.step_kind) + ')</span>: ' + esc(f.summary);
+        html += '<div class="failure"><span class="fstep">Step ' + esc(f.step_index) + ' (' + esc(f.step_kind) + ')</span>: ' + esc(f.summary);
         if (f.constraint) html += ' <span style="color:var(--muted)">[' + esc(f.constraint) + ']</span>';
         html += '</div>';
         for (const ev of f.evidence || []) {
@@ -174,7 +174,7 @@ function render(rep) {
     if (s.steps && s.steps.length) {
       html += '<div class="trajectory">';
       for (const st of s.steps) {
-        html += '<div class="tstep"><span class="tidx">' + st.index + '</span>' +
+        html += '<div class="tstep"><span class="tidx">' + esc(st.index) + '</span>' +
           '<span class="kind ' + esc(st.kind) + '">' + esc(st.kind) + '</span>' +
           (st.tool_call ? '<span class="tool">' + esc(st.tool_call.name) + '</span>' : '') +
           (st.text ? '<span class="ttext">' + esc(st.text) + '</span>' : '') + '</div>';

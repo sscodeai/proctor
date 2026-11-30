@@ -20,6 +20,8 @@ import (
 //     ancestor path in the span tree
 //
 // Weights: 0.40 / 0.35 / 0.25 (aligned with DeepEval). Deterministic — no LLM.
+// The reported Score is the loop-free score (1 - penalty), so higher is better
+// like every other metric; Passed is true only when no sub-signal fires.
 type AgentLoopDetection struct {
 	RepetitionThreshold  int     // default 3
 	StallThreshold       float64 // default 0.85
@@ -57,7 +59,12 @@ func (m AgentLoopDetection) Evaluate(_ context.Context, s trajectory.Sample) (tr
 		score += m.GraphCycleWeight
 	}
 
-	passed := score == 0
+	penalty := score
+	score = 1 - penalty
+	if score < 0 {
+		score = 0
+	}
+	passed := penalty == 0
 	reasons := []string{}
 	if rep {
 		reasons = append(reasons, fmt.Sprintf("tool repeated >= %d times", m.RepetitionThreshold))
@@ -111,7 +118,7 @@ func canonicalArgs(args map[string]any) string {
 func (m AgentLoopDetection) toolRepetition(s trajectory.Sample) (bool, int) {
 	counts := map[string]int{}
 	firstIdx := map[string]int{}
-	for _, st := range s.Steps {
+	for _, st := range s.EffectiveSteps() {
 		if st.Kind != trajectory.StepToolCall || st.ToolCall == nil {
 			continue
 		}
@@ -186,14 +193,21 @@ func jaccard(a, b map[string]int) float64 {
 
 func (m AgentLoopDetection) reasoningStall(s trajectory.Sample) (bool, int) {
 	var reasoning []trajectory.Step
-	for _, st := range s.Steps {
+	for _, st := range s.EffectiveSteps() {
 		if st.Kind == trajectory.StepReasoning {
 			reasoning = append(reasoning, st)
 		}
 	}
 	for i := 1; i < len(reasoning); i++ {
-		prev := bigrams(tokens(reasoning[i-1].Text))
-		cur := bigrams(tokens(reasoning[i].Text))
+		prevTokens := tokens(reasoning[i-1].Text)
+		curTokens := tokens(reasoning[i].Text)
+		// Very short fragments carry no signal: two empty bigram sets would
+		// otherwise compare as identical (Jaccard 1.0) and false-positive.
+		if len(prevTokens) < 2 || len(curTokens) < 2 {
+			continue
+		}
+		prev := bigrams(prevTokens)
+		cur := bigrams(curTokens)
 		if jaccard(prev, cur) >= m.StallThreshold {
 			return true, reasoning[i].Index
 		}
@@ -207,36 +221,36 @@ func (m AgentLoopDetection) graphCycle(s trajectory.Sample) (bool, int) {
 	if s.Spans == nil {
 		return false, -1
 	}
-	seen := map[string]bool{}
-	step := -1
-	var walk func(sp trajectory.Span, depth int) bool
-	walk = func(sp trajectory.Span, depth int) bool {
+	// Track only the current ancestor path: identical labels in two sibling
+	// branches are legitimate reuse, not a cycle.
+	var walk func(sp trajectory.Span, path map[string]bool, depth int) bool
+	walk = func(sp trajectory.Span, path map[string]bool, depth int) bool {
 		if depth > 100 { // safety bound
 			return false
 		}
 		inputJSON, _ := json.Marshal(sp.Input)
 		label := sp.Type + ":" + sp.Name + ":" + string(inputJSON)
-		if seen[label] {
+		if path[label] {
 			return true
 		}
-		seen[label] = true
+		path[label] = true
+		defer delete(path, label)
 		for _, c := range sp.Children {
-			if walk(c, depth+1) {
+			if walk(c, path, depth+1) {
 				return true
 			}
 		}
 		return false
 	}
-	if walk(*s.Spans, 0) {
+	if walk(*s.Spans, map[string]bool{}, 0) {
 		// Without explicit step mapping in spans, report the first tool step
 		// as the cycle anchor (best effort).
-		for _, st := range s.Steps {
+		for _, st := range s.EffectiveSteps() {
 			if st.Kind == trajectory.StepToolCall {
-				step = st.Index
-				break
+				return true, st.Index
 			}
 		}
-		return true, step
+		return true, 0
 	}
 	return false, -1
 }

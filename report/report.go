@@ -71,6 +71,9 @@ func Build(commit string, perSample map[string][]trajectory.Result, attrib map[s
 				passed = false
 				r.Failed = true
 			}
+			if res.Skipped {
+				continue
+			}
 			ms, ok := metricTotals[res.Metric]
 			if !ok {
 				ms = &MetricSummary{Metric: res.Metric}
@@ -107,6 +110,41 @@ func Build(commit string, perSample map[string][]trajectory.Result, attrib map[s
 		r.Summary = append(r.Summary, *ms)
 	}
 	return r
+}
+
+// FillMeta copies human-facing sample inputs into the report so renderers (the
+// web UI in particular) can show the task without access to the dataset.
+func FillMeta(r *Report, samples []trajectory.Sample) {
+	byName := map[string]trajectory.Sample{}
+	for _, s := range samples {
+		byName[s.Name] = s
+	}
+	for i := range r.Samples {
+		s, ok := byName[r.Samples[i].Sample]
+		if !ok {
+			continue
+		}
+		m := map[string]string{}
+		for k, v := range s.Meta {
+			m[k] = v
+		}
+		setIfMissing(m, "input", s.Input)
+		setIfMissing(m, "expected", s.Expected)
+		setIfMissing(m, "output", s.Output)
+		setIfMissing(m, "rubric", s.Rubric)
+		if len(m) > 0 {
+			r.Samples[i].Meta = m
+		}
+	}
+}
+
+func setIfMissing(m map[string]string, key, value string) {
+	if value == "" {
+		return
+	}
+	if _, ok := m[key]; !ok {
+		m[key] = value
+	}
 }
 
 // WriteJSON writes the report as indented JSON.
@@ -192,5 +230,8 @@ func checkCross(ok bool) string {
 }
 
 func escPipe(s string) string {
-	return strings.ReplaceAll(s, "|", "\\|")
+	s = strings.ReplaceAll(s, "|", "\\|")
+	s = strings.ReplaceAll(s, "\r\n", "<br>")
+	s = strings.ReplaceAll(s, "\n", "<br>")
+	return s
 }
