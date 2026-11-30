@@ -58,3 +58,26 @@ func TestHandlerBasePathTrailingSlash(t *testing.T) {
 		}
 	}
 }
+
+func TestHandlerBasicAuth(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.json")
+	if err := os.WriteFile(path, []byte(`{"schema":"proctor-report/v1","samples":[],"summary":[],"failed":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{ReportPath: path, BasicAuth: "u:p"}).Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("expected 401 without credentials, got %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.SetBasicAuth("u", "p")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 with credentials, got %d", rec.Code)
+	}
+}

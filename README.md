@@ -83,6 +83,9 @@ go build ./cmd/proctor
 export LLM_BASE_URL=https://api.deepseek.com/v1
 export LLM_API_KEY=sk-...
 export LLM_MODEL=deepseek-chat
+# optional: enable dollar cost estimates
+# export LLM_INPUT_PRICE_PER_MTOK=0.27
+# export LLM_OUTPUT_PRICE_PER_MTOK=1.10
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # concurrent, cached, rate-limited
 
@@ -90,7 +93,7 @@ export LLM_MODEL=deepseek-chat
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
   --jury-models deepseek-chat,qwen-plus --parallel 4 --rps 10
 
-# Visualize
+# Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
 
 # Version compare + CI gate

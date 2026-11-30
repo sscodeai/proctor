@@ -1,3 +1,3 @@
 module github.com/sscodeai/proctor
 
-go 1.25.13
+go 1.25

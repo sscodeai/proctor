@@ -19,6 +19,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -163,11 +164,17 @@ func runCompare(args []string) error {
 	}
 
 	var entries []compare.Entry
+	seenReports := map[string]bool{}
 	for _, rf := range reportFlags {
 		model, ds, path, err := parseReportFlag(rf)
 		if err != nil {
 			return err
 		}
+		key := model + "\x00" + ds
+		if seenReports[key] {
+			return fmt.Errorf("duplicate --report for model=%q dataset=%q", model, ds)
+		}
+		seenReports[key] = true
 		rep, err := report.LoadReport(path)
 		if err != nil {
 			return fmt.Errorf("load %s: %w", path, err)
@@ -247,13 +254,22 @@ func runServe(args []string) error {
 	reportPath := fs.String("report", "", "path to report JSON to visualize")
 	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
 	basePath := fs.String("base", "/", "base path prefix")
+	auth := fs.String("auth", "", `"user:password" HTTP basic auth (recommended when binding a public address)`)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *reportPath == "" {
 		return fmt.Errorf("--report is required")
 	}
-	srv := &web.Server{ReportPath: *reportPath, BasePath: *basePath}
+	if *auth != "" && !strings.Contains(*auth, ":") {
+		return fmt.Errorf("--auth must be user:password")
+	}
+	if *auth == "" {
+		if host, _, err := net.SplitHostPort(*addr); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			fmt.Fprintf(os.Stderr, "warning: --addr %s is not loopback and --auth is empty; the report may contain sensitive trajectories\n", *addr)
+		}
+	}
+	srv := &web.Server{ReportPath: *reportPath, BasePath: *basePath, BasicAuth: *auth}
 	fmt.Fprintf(os.Stderr, "proctor: visualization UI at http://%s%s\n", *addr, *basePath)
 	return http.ListenAndServe(*addr, srv.Handler())
 }
@@ -466,9 +482,11 @@ func runEval(args []string) error {
 	perSample := map[string][]trajectory.Result{}
 	attribs := map[string]*attribution.Attribution{}
 	stepsMap := map[string][]trajectory.Step{}
+	var evalErrs []error
 	for res := range resultsCh {
 		if res.err != nil {
-			return res.err
+			evalErrs = append(evalErrs, res.err)
+			continue
 		}
 		s := samples[res.idx]
 		perSample[s.Name] = res.results
@@ -478,15 +496,21 @@ func runEval(args []string) error {
 			attribs[s.Name] = &a
 		}
 	}
+	for _, err := range evalErrs {
+		fmt.Fprintf(os.Stderr, "proctor: %v\n", err)
+	}
 
 	r := report.Build(*commit, perSample, attribs, stepsMap)
 	report.FillMeta(&r, samples)
 
 	// Report usage.
-	if calls, _, inTok, outTok, cost := meter.Snapshot(); calls > 0 {
+	if calls, totalMS, inTok, outTok, cost := meter.Snapshot(); calls > 0 {
 		r.Usage = &report.Usage{
-			LLMCalls:  calls,
-			TotalCost: cost,
+			LLMCalls:     calls,
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+			TotalMS:      totalMS,
+			TotalCost:    cost,
 		}
 		fmt.Fprintf(os.Stderr, "judge: %d LLM calls, %d in + %d out tokens, cost $%.4f\n",
 			calls, inTok, outTok, cost)
@@ -519,6 +543,9 @@ func runEval(args []string) error {
 	if r.Failed {
 		return fmt.Errorf("evaluation FAILED: %d/%d samples passed",
 			passedCount(r), len(r.Samples))
+	}
+	if len(evalErrs) > 0 {
+		return fmt.Errorf("%d sample(s) failed to evaluate", len(evalErrs))
 	}
 	fmt.Fprintf(os.Stderr, "ok: %d samples, %d metrics\n", len(r.Samples), len(metricSet))
 	return nil

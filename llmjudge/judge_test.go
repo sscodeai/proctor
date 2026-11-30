@@ -101,7 +101,10 @@ func TestJudgeMeteredRecordsExactUsage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := New(Options{BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	c, err := New(Options{
+		BaseURL: srv.URL, APIKey: "k", Model: "m",
+		InputPricePerMTok: 1, OutputPricePerMTok: 2,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +112,12 @@ func TestJudgeMeteredRecordsExactUsage(t *testing.T) {
 	if _, err := c.JudgeMetered(m)(context.Background(), "p"); err != nil {
 		t.Fatal(err)
 	}
-	calls, _, in, out, _ := m.Snapshot()
+	calls, _, in, out, cost := m.Snapshot()
 	if calls != 1 || in != 7 || out != 3 {
 		t.Errorf("unexpected usage: calls=%d in=%d out=%d", calls, in, out)
+	}
+	wantCost := 7.0/1e6 + 6.0/1e6
+	if cost < wantCost*0.999 || cost > wantCost*1.001 {
+		t.Errorf("cost: got %g want %g", cost, wantCost)
 	}
 }

@@ -35,10 +35,13 @@ type MetricSummary struct {
 	Total     int     `json:"total"`
 }
 
-// Usage records judge/token usage (filled by later milestones).
+// Usage records judge/token usage.
 type Usage struct {
-	LLMCalls  int     `json:"llm_calls,omitempty"`
-	TotalCost float64 `json:"total_cost,omitempty"`
+	LLMCalls     int     `json:"llm_calls,omitempty"`
+	InputTokens  int     `json:"input_tokens,omitempty"`
+	OutputTokens int     `json:"output_tokens,omitempty"`
+	TotalMS      int64   `json:"total_ms,omitempty"`
+	TotalCost    float64 `json:"total_cost,omitempty"`
 }
 
 // Report is the top-level evaluation report.

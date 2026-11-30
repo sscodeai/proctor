@@ -5,6 +5,7 @@
 package web
 
 import (
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -24,10 +25,21 @@ type Server struct {
 	ReportPath string
 	// BasePath prefixes all routes (e.g. "/proctor" behind a reverse proxy).
 	BasePath string
+	// BasicAuth, when non-empty, is a "user:password" credential required for
+	// every route. Reports may contain sensitive trajectories.
+	BasicAuth string
 }
 
 // Handler returns the root http.Handler.
 func (s *Server) Handler() http.Handler {
+	h := s.handler()
+	if s.BasicAuth != "" {
+		h = basicAuth(s.BasicAuth, h)
+	}
+	return h
+}
+
+func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	base := s.BasePath
 	if base == "" {
@@ -81,6 +93,19 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	// Diff requires a base report; if not configured, return empty.
 	http.Error(w, "diff endpoint not configured", http.StatusNotImplemented)
+}
+
+func basicAuth(creds string, next http.Handler) http.Handler {
+	want := []byte(creds)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || subtle.ConstantTimeCompare([]byte(user+":"+pass), want) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="proctor"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

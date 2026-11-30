@@ -34,6 +34,10 @@ type Options struct {
 	MaxTokens int
 	// Temperature (default 0, sent explicitly).
 	Temperature float64
+	// InputPricePerMTok / OutputPricePerMTok are USD prices per million
+	// tokens. Set them to make Meter report an estimated cost.
+	InputPricePerMTok  float64
+	OutputPricePerMTok float64
 	// MaxRetries is the number of retries for 429/5xx/network errors.
 	MaxRetries int // default 3
 }
@@ -59,7 +63,21 @@ func FromEnvModel(model string) (*Client, error) {
 	if base == "" || key == "" || model == "" {
 		return nil, fmt.Errorf("set LLM_BASE_URL, LLM_API_KEY and a model name")
 	}
-	return New(Options{BaseURL: base, APIKey: key, Model: model})
+	return New(Options{
+		BaseURL:            base,
+		APIKey:             key,
+		Model:              model,
+		InputPricePerMTok:  envFloat("LLM_INPUT_PRICE_PER_MTOK"),
+		OutputPricePerMTok: envFloat("LLM_OUTPUT_PRICE_PER_MTOK"),
+	})
+}
+
+func envFloat(name string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(name)), 64)
+	if err != nil {
+		return 0
+	}
+	return v
 }
 
 // New builds a Client from options.
@@ -219,6 +237,8 @@ func (c *Client) chatUsage(ctx context.Context, prompt string) (string, judge.Us
 				InputTokens:  parsed.Usage.PromptTokens,
 				OutputTokens: parsed.Usage.CompletionTokens,
 			}
+			usage.Cost = float64(usage.InputTokens)/1e6*c.opts.InputPricePerMTok +
+				float64(usage.OutputTokens)/1e6*c.opts.OutputPricePerMTok
 			c.mu.Lock()
 			c.last = usage
 			c.mu.Unlock()
