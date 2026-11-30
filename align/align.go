@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Pair is one (human_label, judge_score) observation for a metric.
@@ -214,4 +215,34 @@ func finitePtr(f float64) *float64 {
 		return nil
 	}
 	return &f
+}
+
+// Markdown renders the alignment report as a human-readable table.
+func (r Report) Markdown() string {
+	var b strings.Builder
+	b.WriteString("# Judge–Human Alignment\n\n")
+	b.WriteString("- Schema: `")
+	b.WriteString(r.Schema)
+	b.WriteString("`\n\n")
+	b.WriteString("| Metric | N | Pearson | Kappa | Accuracy | Precision | Recall | F1 | Bias | Judge Pass | Human Pass |\n")
+	b.WriteString("|--------|---|---------|-------|----------|-----------|--------|----|------|------------|------------|\n")
+	rows := append([]MetricAlign{}, r.Metrics...)
+	if r.Overall.N > 0 {
+		rows = append(rows, r.Overall)
+	}
+	for _, m := range rows {
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %.2f | %.2f | %.2f | %.2f | %+.3f | %.0f%% | %.0f%% |\n",
+			m.Metric, m.N,
+			numeric(m.Pearson), numeric(m.Kappa),
+			m.Accuracy, m.Precision, m.Recall, m.F1, m.Bias,
+			m.JudgePassRate*100, m.HumanPassRate*100)
+	}
+	return b.String()
+}
+
+func numeric(f float64) string {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.3f", f)
 }

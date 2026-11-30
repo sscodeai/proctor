@@ -35,8 +35,8 @@ type openAIMessage struct {
 		ID       string `json:"id"`
 		Type     string `json:"type"`
 		Function struct {
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
 		} `json:"function"`
 	} `json:"tool_calls"`
 	ToolCallID string `json:"tool_call_id"`
@@ -86,10 +86,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 		case "assistant":
 			// Tool calls in the assistant message become tool_call steps.
 			for _, tc := range msg.ToolCalls {
-				args := map[string]any{}
-				if tc.Function.Arguments != "" {
-					_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				}
+				args := parseToolArgs(tc.Function.Arguments)
 				call := trajectory.ToolCall{
 					Name: tc.Function.Name,
 					Args: args,
@@ -146,10 +143,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 		case "assistant":
 			t := trajectory.Turn{Role: "assistant", Content: msg.Content}
 			for _, tc := range msg.ToolCalls {
-				args := map[string]any{}
-				if tc.Function.Arguments != "" {
-					_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				}
+				args := parseToolArgs(tc.Function.Arguments)
 				t.ToolCalls = append(t.ToolCalls, trajectory.ToolCall{Name: tc.Function.Name, Args: args, Type: tc.Type})
 			}
 			s.Turns = append(s.Turns, t)
@@ -179,4 +173,21 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 		return s, fmt.Errorf("OpenAI trace has no tool calls or text to evaluate")
 	}
 	return s, nil
+}
+
+// parseToolArgs accepts both the standard JSON-string arguments and the
+// object form some exporters emit.
+func parseToolArgs(raw json.RawMessage) map[string]any {
+	out := map[string]any{}
+	if len(raw) == 0 || string(raw) == "null" {
+		return out
+	}
+	if json.Unmarshal(raw, &out) == nil {
+		return out
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil && s != "" {
+		_ = json.Unmarshal([]byte(s), &out)
+	}
+	return out
 }

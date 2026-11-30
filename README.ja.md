@@ -102,6 +102,7 @@ export LLM_MODEL=deepseek-chat
 
 # Judge-人間アラインメント(データセットに人間ラベルが必要)
 ./proctor align --dataset golden_labels.json --report report.json
+./proctor align --dataset golden_labels.json --report report.json --format markdown
 
 # モデル × データセット行列
 ./proctor compare \

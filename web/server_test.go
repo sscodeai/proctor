@@ -59,6 +59,25 @@ func TestHandlerBasePathTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestHandlerSecurityHeaders(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.json")
+	if err := os.WriteFile(path, []byte(`{"schema":"proctor-report/v1","samples":[],"summary":[],"failed":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{ReportPath: path}).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	for _, name := range []string{
+		"X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy",
+		"Permissions-Policy", "Content-Security-Policy", "Cache-Control",
+	} {
+		if rec.Header().Get(name) == "" {
+			t.Errorf("missing security header %s", name)
+		}
+	}
+}
+
 func TestHandlerBasicAuth(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "report.json")

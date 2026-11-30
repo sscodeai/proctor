@@ -109,6 +109,19 @@ func TestMultipleMetrics(t *testing.T) {
 	}
 }
 
+func TestMarkdown(t *testing.T) {
+	rep := Align([]Pair{
+		{Metric: "tool_correctness", HumanScore: 1, JudgeScore: 1},
+		{Metric: "tool_correctness", HumanScore: 0, JudgeScore: 0},
+	}, 0.5)
+	md := rep.Markdown()
+	for _, want := range []string{"Judge–Human Alignment", "| tool_correctness |", "| overall |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q:\n%s", want, md)
+		}
+	}
+}
+
 func TestSmallSample(t *testing.T) {
 	// n=1: pearson undefined (NaN), kappa undefined.
 	pairs := []Pair{{Metric: "m", HumanScore: 1, JudgeScore: 0.9}}

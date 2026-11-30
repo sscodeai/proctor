@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sscodeai/proctor/trajectory"
@@ -65,6 +66,48 @@ func TestParseOpenAITraceNotTrace(t *testing.T) {
 	}
 }
 
+func TestParseOpenAITraceObjectArgsAndCallIDs(t *testing.T) {
+	data := []byte(`{
+		"name": "parallel",
+		"input": "lookup",
+		"messages": [
+			{"role": "assistant", "content": "first", "tool_calls": [
+				{"id": "c1", "type": "function", "function": {"name": "get_user", "arguments": {"user_id": 42}}}
+			]},
+			{"role": "assistant", "content": "second", "tool_calls": [
+				{"id": "c2", "type": "function", "function": {"name": "search_orders", "arguments": "{\"user_id\": 42}"}}
+			]},
+			{"role": "tool", "tool_call_id": "c2", "content": "orders"},
+			{"role": "tool", "tool_call_id": "c1", "content": "alice"}
+		]
+	}`)
+	samples, ok, err := ParseOpenAITrace(data)
+	if err != nil || !ok {
+		t.Fatalf("parse: ok=%v err=%v", ok, err)
+	}
+	s := samples[0]
+	if s.ToolCalls[0].Args["user_id"] != float64(42) {
+		t.Errorf("object arguments not parsed: %+v", s.ToolCalls[0].Args)
+	}
+	// Results must attach to the turn that made the corresponding call.
+	if !strings.Contains(s.Turns[0].Content, "alice") || strings.Contains(s.Turns[0].Content, "orders") {
+		t.Errorf("c1 result attached to wrong turn: %+v", s.Turns)
+	}
+	if !strings.Contains(s.Turns[1].Content, "orders") || strings.Contains(s.Turns[1].Content, "alice") {
+		t.Errorf("c2 result attached to wrong turn: %+v", s.Turns)
+	}
+	// Observation steps carry the tool_call_id.
+	ids := map[string]bool{}
+	for _, st := range s.Steps {
+		if st.Kind == trajectory.StepObservation {
+			ids[st.SpanID] = true
+		}
+	}
+	if !ids["c1"] || !ids["c2"] {
+		t.Errorf("observations missing call IDs: %+v", s.Steps)
+	}
+}
+
 func TestParseLangGraphTrace(t *testing.T) {
 	data := []byte(`{
 		"name": "lg_run",
@@ -123,6 +166,33 @@ func TestParseLangGraphNotTrace(t *testing.T) {
 	}
 	if ok {
 		t.Error("expected ok=false for array")
+	}
+}
+
+func TestParseLangGraphObjectEdgesAndFlexibleValues(t *testing.T) {
+	data := []byte(`{
+		"name": "lg_flex",
+		"nodes": [
+			{"id": "n0", "type": "tool", "name": "get_user", "input": "{\"user_id\": 42}", "output": {"id": 42}},
+			{"id": "n1", "type": "llm", "name": "Chat", "output": "done"}
+		],
+		"edges": [
+			{"source": "n0", "target": "n1"}
+		]
+	}`)
+	samples, ok, err := ParseLangGraphTrace(data)
+	if err != nil || !ok {
+		t.Fatalf("parse: ok=%v err=%v", ok, err)
+	}
+	s := samples[0]
+	if s.ToolCalls[0].Args["user_id"] != float64(42) {
+		t.Errorf("string-encoded input args not parsed: %+v", s.ToolCalls[0].Args)
+	}
+	if s.ToolCalls[0].Output != `{"id": 42}` {
+		t.Errorf("non-string output not preserved: %q", s.ToolCalls[0].Output)
+	}
+	if s.Spans == nil || s.Spans.Name != "get_user" || len(s.Spans.Children) != 1 {
+		t.Errorf("object edge not used for span tree: %+v", s.Spans)
 	}
 }
 

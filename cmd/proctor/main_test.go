@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sscodeai/proctor/metrics/judge"
+	"github.com/sscodeai/proctor/report"
 )
 
 const testDataset = `{
@@ -126,5 +127,60 @@ func TestBuildJudgeJury(t *testing.T) {
 	}
 	if !seenModels["m1"] || !seenModels["m2"] {
 		t.Errorf("expected both models, got %v", seenModels)
+	}
+}
+
+func TestEvalWritesPartialReportOnSampleError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		prompt := ""
+		if len(req.Messages) > 0 {
+			prompt = req.Messages[len(req.Messages)-1].Content
+		}
+		content := `{"passed":true,"score":1,"reason":"ok"}`
+		if strings.Contains(prompt, "Task: bad") {
+			content = "not json"
+		} else if strings.Contains(prompt, "verdicts") {
+			content = `{"verdicts":[{"step_index":0,"verdict":"yes","reason":"ok"}]}`
+		} else if strings.Contains(prompt, "tool_selection") {
+			content = `{"tool_selection":{"passed":true,"score":1,"reason":"ok"},"argument_correctness":{"passed":true,"score":1,"reason":"ok"}}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{
+				"finish_reason": "stop",
+				"message":       map[string]any{"content": content},
+			}},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_API_KEY", "k")
+	t.Setenv("LLM_MODEL", "m")
+
+	dir := t.TempDir()
+	ds := filepath.Join(dir, "data.json")
+	reportPath := filepath.Join(dir, "report.json")
+	data := `{"samples":[
+		{"name":"good","input":"good","expected_tools":["get_user"],"steps":[{"index":0,"kind":"tool_call","tool_call":{"name":"get_user"}}]},
+		{"name":"bad","input":"bad","expected_tools":["get_user"],"steps":[{"index":0,"kind":"tool_call","tool_call":{"name":"get_user"}}]}
+	]}`
+	if err := os.WriteFile(ds, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := runEval([]string{"--dataset", ds, "--out", reportPath, "--format", "json", "--judge", "--no-cache", "--parallel", "1"})
+	if err == nil || !strings.Contains(err.Error(), "failed to evaluate") {
+		t.Fatalf("expected partial-evaluation error, got %v", err)
+	}
+	rep, err := report.LoadReport(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Samples) != 1 || rep.Samples[0].Sample != "good" {
+		t.Errorf("expected only the successful sample in report, got %+v", rep.Samples)
 	}
 }

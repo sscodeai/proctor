@@ -77,11 +77,17 @@ func runAlign(args []string) error {
 	reportPath := fs.String("report", "", "report JSON produced by eval --judge")
 	threshold := fs.Float64("threshold", 0.5, "judge pass threshold for binarization")
 	out := fs.String("out", "", "output file (default stdout)")
+	format := fs.String("format", "json", "output format: json | markdown")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *dataset == "" || *reportPath == "" {
 		return fmt.Errorf("--dataset and --report are required")
+	}
+	switch *format {
+	case "json", "markdown", "md":
+	default:
+		return fmt.Errorf("unknown format %q (json|markdown)", *format)
 	}
 
 	samples, err := ingest.LoadSamples(*dataset)
@@ -98,6 +104,9 @@ func runAlign(args []string) error {
 	for _, s := range rep.Samples {
 		m := map[string]float64{}
 		for _, r := range s.Results {
+			if r.Skipped {
+				continue
+			}
 			m[r.Metric] = r.Score
 		}
 		judgeScores[s.Sample] = m
@@ -141,8 +150,15 @@ func runAlign(args []string) error {
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(a); err != nil {
-		return err
+	switch *format {
+	case "json":
+		if err := enc.Encode(a); err != nil {
+			return err
+		}
+	case "markdown", "md":
+		if _, err := io.WriteString(w, a.Markdown()); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(os.Stderr, "align: %d pairs across %d metrics\n", len(pairs), len(a.Metrics))
 	return nil

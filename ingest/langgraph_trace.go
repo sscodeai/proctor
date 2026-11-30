@@ -23,11 +23,79 @@ import (
 //	}
 
 type langGraphNode struct {
-	ID     string `json:"id"`
-	Type   string `json:"type"` // llm | tool | agent
-	Name   string `json:"name"`
-	Input  any    `json:"input"`
-	Output string `json:"output"`
+	ID     string          `json:"id"`
+	Type   string          `json:"type"` // llm | tool | agent
+	Name   string          `json:"name"`
+	Input  any             `json:"input"`
+	Output json.RawMessage `json:"output"`
+}
+
+// langGraphEdge accepts both the common [from, to] array form and the
+// {source,target} / {from,to} object form emitted by different exporters.
+type langGraphEdge struct {
+	From string
+	To   string
+}
+
+func (e *langGraphEdge) UnmarshalJSON(data []byte) error {
+	var pair []string
+	if err := json.Unmarshal(data, &pair); err == nil {
+		if len(pair) >= 2 {
+			e.From, e.To = pair[0], pair[1]
+			return nil
+		}
+		return fmt.Errorf("edge array needs two elements")
+	}
+	var obj struct {
+		Source string `json:"source"`
+		Target string `json:"target"`
+		From   string `json:"from"`
+		To     string `json:"to"`
+	}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return err
+	}
+	e.From = firstNonEmptyString(obj.Source, obj.From)
+	e.To = firstNonEmptyString(obj.Target, obj.To)
+	if e.From == "" || e.To == "" {
+		return fmt.Errorf("edge object needs source/target or from/to")
+	}
+	return nil
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// rawText converts an arbitrary JSON output value into a display string.
+func rawText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return string(raw)
+}
+
+// inputArgs accepts either an object or a JSON-string-encoded object.
+func inputArgs(v any) map[string]any {
+	switch t := v.(type) {
+	case map[string]any:
+		return t
+	case string:
+		var m map[string]any
+		if json.Unmarshal([]byte(t), &m) == nil {
+			return m
+		}
+	}
+	return map[string]any{}
 }
 
 type langGraphTrace struct {
@@ -36,7 +104,7 @@ type langGraphTrace struct {
 	ExpectedTools []string        `json:"expected_tools"`
 	Expected      string          `json:"expected"`
 	Nodes         []langGraphNode `json:"nodes"`
-	Edges         [][2]string     `json:"edges"`
+	Edges         []langGraphEdge `json:"edges"`
 }
 
 // ParseLangGraphTrace converts a LangGraph-format trajectory export into
@@ -63,13 +131,11 @@ func langGraphTraceToSample(tr langGraphTrace) trajectory.Sample {
 
 	idx := 0
 	for _, n := range tr.Nodes {
+		output := rawText(n.Output)
 		switch n.Type {
 		case "tool":
-			args := map[string]any{}
-			if m, ok := n.Input.(map[string]any); ok {
-				args = m
-			}
-			call := trajectory.ToolCall{Name: n.Name, Args: args, Output: n.Output}
+			args := inputArgs(n.Input)
+			call := trajectory.ToolCall{Name: n.Name, Args: args, Output: output}
 			s.Steps = append(s.Steps, trajectory.Step{
 				Index:    idx,
 				Kind:     trajectory.StepToolCall,
@@ -79,17 +145,17 @@ func langGraphTraceToSample(tr langGraphTrace) trajectory.Sample {
 			idx++
 			// Tool output as observation. Use a monotonic counter: deriving it
 			// from the node index collides with the next node.
-			if n.Output != "" {
+			if output != "" {
 				s.Steps = append(s.Steps, trajectory.Step{
 					Index:  idx,
 					Kind:   trajectory.StepObservation,
-					Text:   n.Output,
+					Text:   output,
 					SpanID: n.ID,
 				})
 				idx++
 			}
 		default: // llm / agent → reasoning step
-			text := n.Output
+			text := output
 			if text == "" {
 				text = n.Name
 			}
@@ -123,14 +189,14 @@ func buildLangGraphSpans(tr langGraphTrace) *trajectory.Span {
 	children := map[string][]string{}
 	hasParent := map[string]bool{}
 	for _, e := range tr.Edges {
-		if _, ok := byID[e[0]]; !ok {
+		if _, ok := byID[e.From]; !ok {
 			continue
 		}
-		if _, ok := byID[e[1]]; !ok {
+		if _, ok := byID[e.To]; !ok {
 			continue
 		}
-		children[e[0]] = append(children[e[0]], e[1])
-		hasParent[e[1]] = true
+		children[e.From] = append(children[e.From], e.To)
+		hasParent[e.To] = true
 	}
 
 	var roots []string
@@ -146,7 +212,7 @@ func buildLangGraphSpans(tr langGraphTrace) *trajectory.Span {
 	var build func(id string, path map[string]bool, depth int) trajectory.Span
 	build = func(id string, path map[string]bool, depth int) trajectory.Span {
 		n := byID[id]
-		sp := trajectory.Span{Type: n.Type, Name: n.Name, Input: n.Input, Output: n.Output}
+		sp := trajectory.Span{Type: n.Type, Name: n.Name, Input: n.Input, Output: rawText(n.Output)}
 		if depth > 100 || path[id] {
 			return sp
 		}
