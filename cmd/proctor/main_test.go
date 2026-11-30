@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -82,6 +83,26 @@ func TestEvalRejectsDuplicateSampleNames(t *testing.T) {
 	}
 }
 
+func TestMigrateCommand(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy.json")
+	out := filepath.Join(dir, "v1.json")
+	data := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[]}`
+	if err := os.WriteFile(legacy, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrate([]string{"--report", legacy, "--out", out}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := report.LoadReport(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Schema != report.Schema {
+		t.Errorf("schema: %s", r.Schema)
+	}
+}
+
 func TestNormalizeModels(t *testing.T) {
 	got := normalizeModels([]string{"a,b", " b ", "c,", ""})
 	want := []string{"a", "b", "c"}
@@ -127,6 +148,40 @@ func TestBuildJudgeJury(t *testing.T) {
 	}
 	if !seenModels["m1"] || !seenModels["m2"] {
 		t.Errorf("expected both models, got %v", seenModels)
+	}
+}
+
+func TestBuildJudgeFromConfig(t *testing.T) {
+	mkServer := func(counter *int32) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt32(counter, 1)
+			_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{\"passed\":true,\"score\":1,\"reason\":\"ok\"}"}}]}`))
+		}))
+	}
+	var c1, c2 int32
+	s1 := mkServer(&c1)
+	defer s1.Close()
+	s2 := mkServer(&c2)
+	defer s2.Close()
+
+	cfg := fmt.Sprintf(`{"judges":[
+		{"model":"m1","base_url":%q,"api_key":"k1"},
+		{"model":"m2","base_url":%q,"api_key":"k2"}
+	]}`, s1.URL, s2.URL)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "jury.json")
+	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	j, err := buildJudgeFromConfig(path, "", 0, &judge.Meter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := j(context.Background(), "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if c1 != 1 || c2 != 1 {
+		t.Errorf("expected one call per endpoint, got c1=%d c2=%d", c1, c2)
 	}
 }
 

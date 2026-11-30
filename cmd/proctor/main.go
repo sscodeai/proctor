@@ -7,6 +7,7 @@
 //	proctor eval --dataset examples/golden.json [--format json|markdown] [--out f] [--commit v1] [--judge]
 //	proctor diff --base v1.json --current v2.json [--out f]
 //	proctor gate --current v2.json [--config gate.yaml]
+//	proctor migrate --report old.json --out v1.json
 //
 // Judge metrics require LLM_BASE_URL / LLM_API_KEY / LLM_MODEL env vars
 // (any OpenAI-compatible endpoint; deepseek works). Without them, only
@@ -64,8 +65,10 @@ func run(args []string) error {
 		return runAlign(rest)
 	case "compare":
 		return runCompare(rest)
+	case "migrate":
+		return runMigrate(rest)
 	default:
-		return fmt.Errorf("unknown command %q (eval|diff|gate|serve|align|compare)", cmd)
+		return fmt.Errorf("unknown command %q (eval|diff|gate|serve|align|compare|migrate)", cmd)
 	}
 }
 
@@ -341,6 +344,77 @@ func buildJudge(wantJudge bool, cacheDir string, rps float64, meter *judge.Meter
 	return judge.NewJury(judges...).JudgeFunc(), nil
 }
 
+// juryJudgeSpec is one judge entry in a --jury-config file.
+type juryJudgeSpec struct {
+	Model              string  `json:"model"`
+	BaseURL            string  `json:"base_url"`
+	APIKey             string  `json:"api_key"`
+	APIKeyEnv          string  `json:"api_key_env"`
+	InputPricePerMTok  float64 `json:"input_price_per_mtok"`
+	OutputPricePerMTok float64 `json:"output_price_per_mtok"`
+}
+
+type juryConfig struct {
+	Judges []juryJudgeSpec `json:"judges"`
+}
+
+// buildJudgeFromConfig builds a jury from a JSON config with per-judge
+// endpoint/key settings.
+func buildJudgeFromConfig(path, cacheDir string, rps float64, meter *judge.Meter) (judge.JudgeFunc, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read jury config: %w", err)
+	}
+	var cfg juryConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("parse jury config: %w", err)
+	}
+	if len(cfg.Judges) == 0 {
+		return nil, fmt.Errorf("jury config has no judges")
+	}
+
+	perJudgeRPS := rps
+	if rps > 0 {
+		perJudgeRPS = rps / float64(len(cfg.Judges))
+	}
+	judges := make([]judge.JudgeFunc, 0, len(cfg.Judges))
+	for i, spec := range cfg.Judges {
+		base := spec.BaseURL
+		if base == "" {
+			base = os.Getenv("LLM_BASE_URL")
+		}
+		key := spec.APIKey
+		if key == "" && spec.APIKeyEnv != "" {
+			key = os.Getenv(spec.APIKeyEnv)
+		}
+		if key == "" {
+			key = os.Getenv("LLM_API_KEY")
+		}
+		if spec.Model == "" || base == "" || key == "" {
+			return nil, fmt.Errorf("judge[%d] needs model, base_url/LLM_BASE_URL and api_key/api_key_env/LLM_API_KEY", i)
+		}
+		client, err := llmjudge.New(llmjudge.Options{
+			BaseURL:            base,
+			APIKey:             key,
+			Model:              spec.Model,
+			InputPricePerMTok:  spec.InputPricePerMTok,
+			OutputPricePerMTok: spec.OutputPricePerMTok,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("judge[%d]: %w", i, err)
+		}
+		j, err := wrapClientJudge(client, cacheDir, perJudgeRPS, meter)
+		if err != nil {
+			return nil, err
+		}
+		judges = append(judges, j)
+	}
+	if len(judges) == 1 {
+		return judges[0], nil
+	}
+	return judge.NewJury(judges...).JudgeFunc(), nil
+}
+
 func wrapClientJudge(client *llmjudge.Client, cacheDir string, rps float64, meter *judge.Meter) (judge.JudgeFunc, error) {
 	var j judge.JudgeFunc
 	if meter != nil {
@@ -388,6 +462,7 @@ func runEval(args []string) error {
 	commit := fs.String("commit", "", "version label (V1/V2) recorded in the report")
 	wantJudge := fs.Bool("judge", false, "enable LLM-as-Judge metrics (requires LLM_* env)")
 	juryModels := fs.String("jury-models", "", "comma-separated models for a multi-model jury (implies --judge; uses LLM_BASE_URL/LLM_API_KEY)")
+	juryConfig := fs.String("jury-config", "", "JSON config with per-judge model/base_url/api_key/api_key_env (implies --judge)")
 	parallel := fs.Int("parallel", 4, "number of samples evaluated concurrently")
 	cacheDir := fs.String("cache", "", "judge cache dir (reproducibility; default .cache/ when --judge)")
 	noCache := fs.Bool("no-cache", false, "disable the judge cache (overrides --cache/default)")
@@ -398,6 +473,12 @@ func runEval(args []string) error {
 	}
 	if *juryModels != "" {
 		*wantJudge = true
+	}
+	if *juryConfig != "" {
+		*wantJudge = true
+	}
+	if *juryModels != "" && *juryConfig != "" {
+		return fmt.Errorf("--jury-models and --jury-config are mutually exclusive")
 	}
 	if *dataset == "" {
 		return fmt.Errorf("--dataset is required")
@@ -440,7 +521,12 @@ func runEval(args []string) error {
 		cache = ".cache"
 	}
 	meter := &judge.Meter{}
-	j, err := buildJudge(*wantJudge, cache, *rps, meter, []string{*juryModels})
+	var j judge.JudgeFunc
+	if *juryConfig != "" {
+		j, err = buildJudgeFromConfig(*juryConfig, cache, *rps, meter)
+	} else {
+		j, err = buildJudge(*wantJudge, cache, *rps, meter, []string{*juryModels})
+	}
 	if err != nil {
 		return err
 	}
@@ -618,6 +704,52 @@ func runDiff(args []string) error {
 		return fmt.Errorf("diff: %d regressed, %d removed, %d added-and-failing sample(s)",
 			summary.Regressed, summary.Removed, summary.AddedFailed)
 	}
+	return nil
+}
+
+// runMigrate loads a report (migrating legacy schemas) and rewrites it in the
+// current schema.
+func runMigrate(args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
+	reportPath := fs.String("report", "", "report JSON to migrate")
+	out := fs.String("out", "", "output file (default stdout)")
+	format := fs.String("format", "json", "output format: json | markdown")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *reportPath == "" {
+		return fmt.Errorf("--report is required")
+	}
+	switch *format {
+	case "json", "markdown", "md":
+	default:
+		return fmt.Errorf("unknown format %q (json|markdown)", *format)
+	}
+	r, err := report.LoadReport(*reportPath)
+	if err != nil {
+		return fmt.Errorf("load report: %w", err)
+	}
+
+	var w *os.File = os.Stdout
+	if *out != "" && *out != "-" {
+		f, err := os.Create(*out)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w = f
+	}
+	switch *format {
+	case "json":
+		if err := r.WriteJSON(w); err != nil {
+			return err
+		}
+	case "markdown", "md":
+		if err := r.WriteMarkdown(w); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(os.Stderr, "migrate: %s -> schema %s\n", *reportPath, report.Schema)
 	return nil
 }
 

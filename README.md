@@ -93,6 +93,26 @@ export LLM_MODEL=deepseek-chat
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
   --jury-models deepseek-chat,qwen-plus --parallel 4 --rps 10
 
+# Per-judge endpoint/key config (jury.json)
+./proctor eval --dataset examples/golden.json --format json --out report.json \
+  --jury-config jury.json --parallel 4 --rps 10
+```
+
+`jury.json`:
+
+```json
+{
+  "judges": [
+    {"model": "deepseek-chat", "base_url": "https://api.deepseek.com/v1", "api_key_env": "DEEPSEEK_API_KEY"},
+    {"model": "qwen-plus", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "api_key_env": "DASHSCOPE_API_KEY"}
+  ]
+}
+```
+
+```bash
+# Migrate a legacy/unversioned report to proctor-report/v1
+./proctor migrate --report old.json --out v1.json
+
 # Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
 

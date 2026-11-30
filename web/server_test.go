@@ -79,6 +79,15 @@ func TestHandlerSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestHandlerRejectsWrites(t *testing.T) {
+	h := (&Server{}).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("expected 405 for POST, got %d", rec.Code)
+	}
+}
+
 func TestHandlerBasicAuth(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "report.json")

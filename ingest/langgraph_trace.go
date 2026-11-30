@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/sscodeai/proctor/trajectory"
 )
@@ -98,6 +99,98 @@ func inputArgs(v any) map[string]any {
 	return map[string]any{}
 }
 
+func rawFromAny(v any) json.RawMessage {
+	if v == nil {
+		return nil
+	}
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// flattenRuns converts a nested run tree into the flat node/edge model used by
+// the rest of the pipeline.
+func flattenRuns(runs []langGraphRun) ([]langGraphNode, []langGraphEdge) {
+	var nodes []langGraphNode
+	var edges []langGraphEdge
+	used := map[string]bool{}
+	next := 0
+
+	var walk func(run langGraphRun, parent string)
+	walk = func(run langGraphRun, parent string) {
+		id := run.ID
+		if id == "" || used[id] {
+			for {
+				id = fmt.Sprintf("run_%d", next)
+				next++
+				if !used[id] {
+					break
+				}
+			}
+		}
+		used[id] = true
+		nodes = append(nodes, langGraphNode{
+			ID:     id,
+			Type:   normalizeRunType(run.RunType),
+			Name:   run.Name,
+			Input:  run.Inputs,
+			Output: rawFromAny(run.Outputs),
+		})
+		if parent != "" {
+			edges = append(edges, langGraphEdge{From: parent, To: id})
+		}
+		children := run.ChildRuns
+		if len(children) == 0 {
+			children = run.Children
+		}
+		for _, child := range children {
+			walk(child, id)
+		}
+	}
+
+	for _, run := range runs {
+		walk(run, "")
+	}
+	return nodes, edges
+}
+
+func normalizeRunType(t string) string {
+	switch strings.ToLower(t) {
+	case "tool", "tools", "function":
+		return "tool"
+	case "llm", "chat", "chat_model":
+		return "llm"
+	case "agent", "chain", "graph", "workflow":
+		return "agent"
+	case "":
+		return "agent"
+	default:
+		return t
+	}
+}
+
+// runInputText extracts a useful task string from common run input shapes.
+func runInputText(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case map[string]any:
+		for _, key := range []string{"input", "query", "prompt", "question", "task"} {
+			if val, ok := t[key]; ok {
+				switch x := val.(type) {
+				case string:
+					return x
+				default:
+					return string(rawFromAny(x))
+				}
+			}
+		}
+		if msgs, ok := t["messages"]; ok {
+			return string(rawFromAny(msgs))
+		}
+	}
+	return ""
+}
+
 type langGraphTrace struct {
 	Name          string          `json:"name"`
 	Input         string          `json:"input"`
@@ -105,6 +198,18 @@ type langGraphTrace struct {
 	Expected      string          `json:"expected"`
 	Nodes         []langGraphNode `json:"nodes"`
 	Edges         []langGraphEdge `json:"edges"`
+	Runs          []langGraphRun  `json:"runs"`
+}
+
+// langGraphRun is the nested run shape emitted by LangSmith-style exports.
+type langGraphRun struct {
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	RunType   string         `json:"run_type"`
+	Inputs    any            `json:"inputs"`
+	Outputs   any            `json:"outputs"`
+	ChildRuns []langGraphRun `json:"child_runs"`
+	Children  []langGraphRun `json:"children"`
 }
 
 // ParseLangGraphTrace converts a LangGraph-format trajectory export into
@@ -113,6 +218,24 @@ func ParseLangGraphTrace(data []byte) ([]trajectory.Sample, bool, error) {
 	var tr langGraphTrace
 	if err := json.Unmarshal(data, &tr); err != nil {
 		return nil, false, nil
+	}
+
+	// A single LangSmith run (with child_runs) is also a valid envelope.
+	if len(tr.Nodes) == 0 && len(tr.Runs) == 0 {
+		var run langGraphRun
+		if err := json.Unmarshal(data, &run); err == nil && (run.RunType != "" || run.ID != "" || len(run.ChildRuns) > 0) {
+			tr.Runs = []langGraphRun{run}
+			if tr.Name == "" {
+				tr.Name = run.Name
+			}
+			if tr.Input == "" {
+				tr.Input = runInputText(run.Inputs)
+			}
+		}
+	}
+
+	if len(tr.Nodes) == 0 && len(tr.Runs) > 0 {
+		tr.Nodes, tr.Edges = flattenRuns(tr.Runs)
 	}
 	if len(tr.Nodes) == 0 {
 		return nil, false, nil

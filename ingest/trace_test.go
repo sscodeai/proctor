@@ -181,6 +181,45 @@ func TestParseLangGraphTrace(t *testing.T) {
 	}
 }
 
+func TestParseLangGraphNestedRuns(t *testing.T) {
+	data := []byte(`{
+		"name": "lg_nested",
+		"input": "find user",
+		"runs": [{
+			"id": "r0", "name": "agent", "run_type": "agent",
+			"child_runs": [
+				{"id": "r1", "name": "get_user", "run_type": "tool", "inputs": {"user_id": 42}, "outputs": {"id": 42}},
+				{"id": "r2", "name": "Chat", "run_type": "chat_model", "outputs": "done"}
+			]
+		}]
+	}`)
+	samples, ok, err := ParseLangGraphTrace(data)
+	if err != nil || !ok {
+		t.Fatalf("parse nested runs: ok=%v err=%v", ok, err)
+	}
+	s := samples[0]
+	if len(s.ToolCalls) != 1 || s.ToolCalls[0].Name != "get_user" {
+		t.Fatalf("tool calls: %+v", s.ToolCalls)
+	}
+	if s.ToolCalls[0].Args["user_id"] != float64(42) {
+		t.Errorf("args: %+v", s.ToolCalls[0].Args)
+	}
+	if s.Spans == nil || len(s.Spans.Children) != 2 {
+		t.Errorf("nested run span tree: %+v", s.Spans)
+	}
+}
+
+func TestParseLangGraphSingleRun(t *testing.T) {
+	data := []byte(`{"id":"r0","name":"get_user","run_type":"tool","inputs":{"user_id":7},"outputs":"ok"}`)
+	samples, ok, err := ParseLangGraphTrace(data)
+	if err != nil || !ok {
+		t.Fatalf("parse single run: ok=%v err=%v", ok, err)
+	}
+	if len(samples[0].ToolCalls) != 1 || samples[0].ToolCalls[0].Args["user_id"] != float64(7) {
+		t.Errorf("single run: %+v", samples[0])
+	}
+}
+
 func TestParseLangGraphNotTrace(t *testing.T) {
 	data := []byte(`[{"name": "a"}]`)
 	_, ok, err := ParseLangGraphTrace(data)
