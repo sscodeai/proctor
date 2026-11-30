@@ -33,7 +33,7 @@ func TestAnalyzeLocatesWrongTool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := Analyzer{Thresholds: DefaultThresholds()}
+	a := Analyzer{}
 	attr, err := a.Analyze(context.Background(), s, results)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestAnalyzeCleanRunNoAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := Analyzer{Thresholds: DefaultThresholds()}
+	a := Analyzer{}
 	attr, err := a.Analyze(context.Background(), s, results)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestAnalyzeLoopRootCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := Analyzer{Thresholds: DefaultThresholds()}
+	a := Analyzer{}
 	attr, err := a.Analyze(context.Background(), s, results)
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +142,6 @@ func TestJudgeFallback(t *testing.T) {
 		Judge: func(ctx context.Context, prompt string) (string, error) {
 			return `{"step_index": 1, "summary": "tool returned empty result", "confidence": 0.8}`, nil
 		},
-		Thresholds: DefaultThresholds(),
 	}
 	attr, err := a.Analyze(context.Background(), s, results)
 	if err != nil {

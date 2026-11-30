@@ -2,7 +2,9 @@ package judge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 )
@@ -85,6 +87,7 @@ func (j *Jury) Ask(ctx context.Context, prompt string) (string, error) {
 
 	passed := passVotes > valid/2 // strict majority
 	score := scoreSum / float64(valid)
+	score = math.Round(score*10000) / 10000
 
 	// Compact reasons.
 	reason := ""
@@ -98,7 +101,16 @@ func (j *Jury) Ask(ctx context.Context, prompt string) (string, error) {
 		reason = reason[:400] + "..."
 	}
 
-	return fmt.Sprintf(`{"passed": %t, "score": %.4f, "reason": %q}`, passed, score, reason), nil
+	aggregated := struct {
+		Passed bool    `json:"passed"`
+		Score  float64 `json:"score"`
+		Reason string  `json:"reason"`
+	}{passed, score, reason}
+	out, err := json.Marshal(aggregated)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // Verdicts returns the individual (unaggregated) verdicts for inspection.

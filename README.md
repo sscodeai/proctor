@@ -59,13 +59,13 @@ Three questions every agent team needs answered — and most eval tools only ans
 - **Deterministic-first**: zero-LLM attribution works; LLM judge is only a fallback
 
 ### Judge integrity (LLM-as-a-Judge, done right)
-- **Multi-model jury** — panel of judges with majority voting (mitigates single-model bias from MT-Bench)
+- **Multi-model jury** — panel of judges with majority voting (`--jury-models a,b`, mitigates single-model bias from MT-Bench)
 - **Judge-human alignment** (`align`) — Pearson / Cohen's kappa / accuracy / bias vs human gold labels ("who validates the validators")
 
 ### Engineering loop
 - **Trajectory ingestion** — OpenAI chat format & LangGraph exports → Sample (record-then-evaluate, no runtime instrumentation)
 - **Reports** — JSON (`proctor-report/v1`, CI artifact) + Markdown
-- **V1 vs V2 diff** — regressed / fixed / unchanged + root-cause change detection
+- **V1 vs V2 diff** — regressed / fixed / added / removed + root-cause change detection
 - **CI gate** — `--config gate.yaml`, exit code 0/1
 - **Visualization UI** — zero-dependency web dashboard (embedded in the binary)
 - **Model × dataset matrix** (`compare`) — compare multiple models across datasets, auto-picks the best
@@ -85,6 +85,10 @@ export LLM_API_KEY=sk-...
 export LLM_MODEL=deepseek-chat
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # concurrent, cached, rate-limited
+
+# Multi-model jury (same endpoint/key, different models; majority vote)
+./proctor eval --dataset examples/golden.json --format json --out report.json \
+  --jury-models deepseek-chat,qwen-plus --parallel 4 --rps 10
 
 # Visualize
 ./proctor serve --report report.json --addr 127.0.0.1:8787
@@ -184,8 +188,8 @@ Honest note: no single paper defines Proctor — it is an engineering fusion of 
 - [x] M0: deterministic metrics + causal attribution
 - [x] M1: judge-based metrics + LLM adapter + diff/gate
 - [x] M2: trajectory ingestion, multi-model jury, visualization UI
-- [ ] Multi-target compare grid (matrix of models × datasets)
-- [ ] AlignMetric (judge vs human agreement calibration)
+- [x] Multi-target compare grid (matrix of models × datasets)
+- [x] AlignMetric (judge vs human agreement calibration)
 
 ## License
 

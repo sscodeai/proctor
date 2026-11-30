@@ -264,20 +264,51 @@ func runServe(args []string) error {
 //
 // The returned func is wrapped with on-disk Cache (reproducibility), optional
 // RateLimit (avoid 429s), and a Meter (cost tracking) when enabled.
-func buildJudge(wantJudge bool, cacheDir string, rps float64, meter *judge.Meter) (judge.JudgeFunc, error) {
+//
+// If juryModels is non-empty, one judge per model is built and aggregated by
+// majority vote (judge.Jury).
+func buildJudge(wantJudge bool, cacheDir string, rps float64, meter *judge.Meter, juryModels []string) (judge.JudgeFunc, error) {
 	if !wantJudge {
 		return nil, nil
 	}
-	client, err := llmjudge.FromEnv()
-	if err != nil {
-		return nil, fmt.Errorf("--judge requested but LLM not configured: %w (set LLM_BASE_URL/LLM_API_KEY/LLM_MODEL)", err)
-	}
-	j := client.Judge()
 
-	// Meter first (innermost so it sees raw calls), then rate limit, then cache.
+	models := normalizeModels(juryModels)
+	if len(models) == 0 {
+		client, err := llmjudge.FromEnv()
+		if err != nil {
+			return nil, fmt.Errorf("--judge requested but LLM not configured: %w (set LLM_BASE_URL/LLM_API_KEY/LLM_MODEL)", err)
+		}
+		return wrapClientJudge(client, cacheDir, rps, meter)
+	}
+
+	perJudgeRPS := rps
+	if rps > 0 {
+		perJudgeRPS = rps / float64(len(models))
+	}
+	judges := make([]judge.JudgeFunc, 0, len(models))
+	for _, model := range models {
+		client, err := llmjudge.FromEnvModel(model)
+		if err != nil {
+			return nil, fmt.Errorf("jury model %q: %w", model, err)
+		}
+		j, err := wrapClientJudge(client, cacheDir, perJudgeRPS, meter)
+		if err != nil {
+			return nil, err
+		}
+		judges = append(judges, j)
+	}
+	if len(judges) == 1 {
+		return judges[0], nil
+	}
+	return judge.NewJury(judges...).JudgeFunc(), nil
+}
+
+func wrapClientJudge(client *llmjudge.Client, cacheDir string, rps float64, meter *judge.Meter) (judge.JudgeFunc, error) {
+	var j judge.JudgeFunc
 	if meter != nil {
-		meter.UsageFn = client.LastUsage
-		j = meter.Wrap(j)
+		j = client.JudgeMetered(meter)
+	} else {
+		j = client.Judge()
 	}
 	if rps > 0 {
 		j = judge.RateLimit(j, rps, 8)
@@ -293,6 +324,24 @@ func buildJudge(wantJudge bool, cacheDir string, rps float64, meter *judge.Meter
 	return j, nil
 }
 
+// normalizeModels splits a comma-separated model list, trims whitespace and
+// removes duplicates while preserving order.
+func normalizeModels(raw []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range raw {
+		for _, model := range strings.Split(entry, ",") {
+			model = strings.TrimSpace(model)
+			if model == "" || seen[model] {
+				continue
+			}
+			seen[model] = true
+			out = append(out, model)
+		}
+	}
+	return out
+}
+
 func runEval(args []string) error {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
 	dataset := fs.String("dataset", "", "path to dataset file (.json or .jsonl)")
@@ -300,11 +349,17 @@ func runEval(args []string) error {
 	format := fs.String("format", "json", "report format: json | markdown")
 	commit := fs.String("commit", "", "version label (V1/V2) recorded in the report")
 	wantJudge := fs.Bool("judge", false, "enable LLM-as-Judge metrics (requires LLM_* env)")
+	juryModels := fs.String("jury-models", "", "comma-separated models for a multi-model jury (implies --judge; uses LLM_BASE_URL/LLM_API_KEY)")
 	parallel := fs.Int("parallel", 4, "number of samples evaluated concurrently")
 	cacheDir := fs.String("cache", "", "judge cache dir (reproducibility; default .cache/ when --judge)")
+	noCache := fs.Bool("no-cache", false, "disable the judge cache (overrides --cache/default)")
 	rps := fs.Float64("rps", 0, "rate limit judge calls per second (0 = unlimited)")
+	timeout := fs.Duration("timeout", 30*time.Minute, "overall evaluation timeout")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *juryModels != "" {
+		*wantJudge = true
 	}
 	if *dataset == "" {
 		return fmt.Errorf("--dataset is required")
@@ -318,7 +373,7 @@ func runEval(args []string) error {
 		return fmt.Errorf("unknown format %q (json|markdown)", *format)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
 	samples, err := ingest.LoadSamples(*dataset)
@@ -341,21 +396,20 @@ func runEval(args []string) error {
 
 	// Default cache dir when judge is on.
 	cache := *cacheDir
-	if cache == "" && *wantJudge {
+	if *noCache {
+		cache = ""
+	} else if cache == "" && *wantJudge {
 		cache = ".cache"
 	}
 	meter := &judge.Meter{}
-	j, err := buildJudge(*wantJudge, cache, *rps, meter)
+	j, err := buildJudge(*wantJudge, cache, *rps, meter, []string{*juryModels})
 	if err != nil {
 		return err
 	}
 
 	metricSet := buildMetricSet(j)
 
-	analyzer := attribution.Analyzer{
-		Judge:      j,
-		Thresholds: attribution.DefaultThresholds(),
-	}
+	analyzer := attribution.Analyzer{Judge: j}
 
 	// Concurrent evaluation with a worker pool.
 	type sampleJob struct {

@@ -27,18 +27,26 @@ func (m *Meter) Wrap(j JudgeFunc) JudgeFunc {
 		start := time.Now()
 		resp, err := j(ctx, prompt)
 		elapsed := time.Since(start)
-		m.mu.Lock()
-		m.Calls++
-		m.TotalMS += elapsed.Milliseconds()
+		u := Usage{}
 		if m.UsageFn != nil {
-			u := m.UsageFn()
-			m.InputTok += u.InputTokens
-			m.OutputTok += u.OutputTokens
-			m.Cost += u.Cost
+			u = m.UsageFn()
 		}
-		m.mu.Unlock()
+		m.Record(u, elapsed)
 		return resp, err
 	}
+}
+
+// Record adds one logical judge call's usage. It is safe to call from
+// multiple goroutines and is used by adapters that can report exact per-call
+// token usage (see llmjudge.Client.JudgeMetered).
+func (m *Meter) Record(u Usage, elapsed time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls++
+	m.TotalMS += elapsed.Milliseconds()
+	m.InputTok += u.InputTokens
+	m.OutputTok += u.OutputTokens
+	m.Cost += u.Cost
 }
 
 // Snapshot returns a copy of the accumulated usage.

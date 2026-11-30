@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/sscodeai/proctor/metrics/judge"
 )
 
 func TestChatRetriesAndSendsTemperature(t *testing.T) {
@@ -90,5 +92,25 @@ func TestCacheNamespaceIncludesModel(t *testing.T) {
 	b := &Client{opts: Options{BaseURL: "u", Model: "b"}}
 	if a.CacheNamespace() == b.CacheNamespace() {
 		t.Error("cache namespace must differ across models")
+	}
+}
+
+func TestJudgeMeteredRecordsExactUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}],"usage":{"prompt_tokens":7,"completion_tokens":3}}`))
+	}))
+	defer srv.Close()
+
+	c, err := New(Options{BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &judge.Meter{}
+	if _, err := c.JudgeMetered(m)(context.Background(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	calls, _, in, out, _ := m.Snapshot()
+	if calls != 1 || in != 7 || out != 3 {
+		t.Errorf("unexpected usage: calls=%d in=%d out=%d", calls, in, out)
 	}
 }

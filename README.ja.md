@@ -59,13 +59,13 @@
 - **決定的ファースト**: LLM なしの帰属が動作。LLM judge はあくまでフォールバック
 
 ### Judge の誠実性(LLM-as-a-Judge を正しく)
-- **マルチモデル jury** — 多数決による判定パネル(MT-Bench 由来の単一モデルバイアスを緩和)
+- **マルチモデル jury** — 多数決による判定パネル(`--jury-models a,b`、MT-Bench 由来の単一モデルバイアスを緩和)
 - **Judge-人間アラインメント**(`align`) — Pearson / Cohen's kappa / accuracy / bias を人間の正解ラベルと比較(「検証者を誰が検証するか」)
 
 ### エンジニアリングループ
 - **軌跡の取り込み** — OpenAI chat 形式 & LangGraph エクスポート → Sample(記録してから評価、実行時計装なし)
 - **レポート** — JSON(`proctor-report/v1`、CI アーティファクト) + Markdown
-- **V1 vs V2 diff** — 悪化 / 改善 / 変化なし + 根本原因の変化検出
+- **V1 vs V2 diff** — 悪化 / 改善 / 追加 / 削除 + 根本原因の変化検出
 - **CI ゲート** — `--config gate.yaml`、終了コード 0/1
 - **可視化 UI** — 依存ゼロの Web ダッシュボード(バイナリに内蔵)
 - **モデル × データセット行列**(`compare`) — 複数モデルを複数データセットで比較、最適を自動選択
@@ -85,6 +85,10 @@ export LLM_API_KEY=sk-...
 export LLM_MODEL=deepseek-chat
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # 並列・キャッシュ・レート制限
+
+# マルチモデル jury(同じエンドポイント/キーで複数モデル、多数決)
+./proctor eval --dataset examples/golden.json --format json --out report.json \
+  --jury-models deepseek-chat,qwen-plus --parallel 4 --rps 10
 
 # 可視化
 ./proctor serve --report report.json --addr 127.0.0.1:8787
@@ -184,8 +188,8 @@ Proctor の judge ベースのメトリクスと帰属手法は、発表済み�
 - [x] M0: 決定的メトリクス + 因果帰属
 - [x] M1: judge ベースメトリクス + LLM アダプタ + diff/gate
 - [x] M2: 軌跡の取り込み、マルチモデル jury、可視化 UI
-- [ ] マルチターゲット比較グリッド(モデル × データセットの行列)
-- [ ] AlignMetric(judge vs 人間合意の較正)
+- [x] マルチターゲット比較グリッド(モデル × データセットの行列)
+- [x] AlignMetric(judge vs 人間合意の較正)
 
 ## ライセンス
 

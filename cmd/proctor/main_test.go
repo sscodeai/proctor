@@ -1,10 +1,18 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/sscodeai/proctor/metrics/judge"
 )
 
 const testDataset = `{
@@ -70,5 +78,53 @@ func TestEvalRejectsDuplicateSampleNames(t *testing.T) {
 	err := runEval([]string{"--dataset", ds, "--format", "json"})
 	if err == nil || !strings.Contains(err.Error(), "duplicate sample name") {
 		t.Fatalf("expected duplicate-name error, got %v", err)
+	}
+}
+
+func TestNormalizeModels(t *testing.T) {
+	got := normalizeModels([]string{"a,b", " b ", "c,", ""})
+	want := []string{"a", "b", "c"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got %v want %v", got, want)
+			break
+		}
+	}
+}
+
+func TestBuildJudgeJury(t *testing.T) {
+	var calls int32
+	seenModels := map[string]bool{}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		seenModels[req.Model] = true
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{\"passed\":true,\"score\":1,\"reason\":\"ok\"}"}}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_API_KEY", "k")
+
+	j, err := buildJudge(true, "", 0, &judge.Meter{}, []string{"m1,m2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := j(context.Background(), "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Errorf("expected 2 jury calls, got %d", calls)
+	}
+	if !seenModels["m1"] || !seenModels["m2"] {
+		t.Errorf("expected both models, got %v", seenModels)
 	}
 }

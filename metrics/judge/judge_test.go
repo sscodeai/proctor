@@ -3,7 +3,9 @@ package judge
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
+	"time"
 )
 
 func fakeJudge(resp string) JudgeFunc {
@@ -160,6 +162,29 @@ func TestMeter(t *testing.T) {
 	calls, _, _, _, _ := m.Snapshot()
 	if calls != 1 {
 		t.Errorf("expected 1 call, got %d", calls)
+	}
+}
+
+func TestMeterRecordConcurrent(t *testing.T) {
+	m := &Meter{}
+	var wg sync.WaitGroup
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.Record(Usage{InputTokens: 1, OutputTokens: 2, Cost: 0.01}, 10*time.Millisecond)
+		}()
+	}
+	wg.Wait()
+	calls, ms, in, out, cost := m.Snapshot()
+	if calls != 100 || in != 100 || out != 200 {
+		t.Errorf("unexpected usage: calls=%d in=%d out=%d", calls, in, out)
+	}
+	if ms != 1000 {
+		t.Errorf("expected 1000ms, got %d", ms)
+	}
+	if cost < 0.99 || cost > 1.01 {
+		t.Errorf("expected cost ~1.0, got %f", cost)
 	}
 }
 

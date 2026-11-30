@@ -118,7 +118,7 @@ func toolCallSteps(s trajectory.Sample) []toolCallStep {
 func (m ArgumentCorrectness) buildPrompt(s trajectory.Sample) string {
 	// Render the trajectory with step indices so the judge can reference them.
 	var b []byte
-	b = append(b, []byte("Evaluate whether each tool call's arguments are correct and sufficient to accomplish the task.\n\nTask: "+s.Input+"\n\nTrajectory:\n")...)
+	b = append(b, []byte(untrustedNotice+"Evaluate whether each tool call's arguments are correct and sufficient to accomplish the task.\n\nTask: "+s.Input+"\n\nTrajectory:\n")...)
 	for _, st := range s.EffectiveSteps() {
 		line := fmt.Sprintf("%d. [%s] %s", st.Index, st.Kind, st.Text)
 		if st.ToolCall != nil {

@@ -29,6 +29,24 @@ func TestJuryMajorityVote(t *testing.T) {
 	}
 }
 
+func TestJuryAggregateJSONEscaping(t *testing.T) {
+	j := NewJury(
+		fakeJudge(`{"passed": true, "score": 0.9, "reason": "line1\\nline2 \\u0001"}`),
+		fakeJudge(`{"passed": true, "score": 0.8, "reason": "quote: \\\"x\\\""}`),
+	)
+	out, err := j.Ask(context.Background(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v Verdict
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatalf("aggregate is invalid JSON: %v (%q)", err, out)
+	}
+	if !v.Passed {
+		t.Errorf("expected pass, got %+v", v)
+	}
+}
+
 func TestJuryMinorityVote(t *testing.T) {
 	// 1 pass, 2 fail -> majority fail.
 	j := NewJury(

@@ -21,7 +21,7 @@ func (m TaskCompletion) Evaluate(ctx context.Context, s trajectory.Sample) (traj
 	if s.Input == "" {
 		return trajectory.Result{Metric: "task_completion", Passed: true, Score: 1, Reason: "no task (skipped)", Skipped: true}, nil
 	}
-	prompt := fmt.Sprintf(
+	prompt := untrustedNotice + fmt.Sprintf(
 		"Evaluate whether the agent completed the user's task.\n\nTask: %s\n\nTrajectory:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
 		s.Input, formatStepsForPrompt(s.EffectiveSteps()))
@@ -51,7 +51,7 @@ func (m StepEfficiency) Evaluate(ctx context.Context, s trajectory.Sample) (traj
 	// Deterministic pre-check: flag obviously redundant repeated tool calls.
 	redundant := countRepeatedToolCalls(s)
 	redundantStep := firstRepeatedToolCallStep(s)
-	prompt := fmt.Sprintf(
+	prompt := untrustedNotice + fmt.Sprintf(
 		"Evaluate the step efficiency of this agent trajectory: did it use a minimal number of steps, or was there redundant/duplicate work?\n\nTask: %s\n\nTrajectory:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
 		s.Input, formatStepsForPrompt(s.EffectiveSteps()))

@@ -58,7 +58,7 @@ func (m ToolUse) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.
 
 func (m ToolUse) buildPrompt(s trajectory.Sample) string {
 	var b []byte
-	b = append(b, []byte("Evaluate the multi-turn tool usage of this conversation.\n\nTask: "+s.Input+"\n\nConversation:\n")...)
+	b = append(b, []byte(untrustedNotice+"Evaluate the multi-turn tool usage of this conversation.\n\nTask: "+s.Input+"\n\nConversation:\n")...)
 	if len(s.Turns) > 0 {
 		for i, t := range s.Turns {
 			line := fmt.Sprintf("[%d] %s: %s", i, t.Role, t.Content)
