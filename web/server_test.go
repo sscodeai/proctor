@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -98,5 +99,38 @@ func TestHandlerBasicAuth(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 with credentials, got %d", rec.Code)
+	}
+}
+
+func TestHandlerDiffEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.json")
+	currentPath := filepath.Join(dir, "current.json")
+	base := `{"schema":"proctor-report/v1","samples":[{"sample":"s","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[],"failed":false}`
+	current := `{"schema":"proctor-report/v1","samples":[{"sample":"s","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}]}],"summary":[],"failed":true}`
+	if err := os.WriteFile(basePath, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(currentPath, []byte(current), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := (&Server{ReportPath: currentPath, BaseReportPath: basePath}).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("diff: got %d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"regressed": 1`) || !strings.Contains(body, `"sample": "s"`) {
+		t.Errorf("unexpected diff body: %s", body)
+	}
+
+	// Without a base report the endpoint is explicitly unavailable.
+	h = (&Server{ReportPath: currentPath}).Handler()
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff", nil))
+	if rec.Code != http.StatusNotImplemented {
+		t.Errorf("expected 501 without base report, got %d", rec.Code)
 	}
 }

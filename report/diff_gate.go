@@ -12,8 +12,39 @@ type DiffItem struct {
 	Sample           string `json:"sample"`
 	From             string `json:"from"` // "PASS" | "FAIL"
 	To               string `json:"to"`
-	Change           string `json:"change"` // regressed | fixed | unchanged
+	Change           string `json:"change"` // regressed | fixed | unchanged | added | removed
 	RootCauseChanged bool   `json:"root_cause_changed,omitempty"`
+}
+
+// DiffSummary is the machine-readable result of comparing two reports.
+type DiffSummary struct {
+	Items       []DiffItem `json:"items"`
+	Regressed   int        `json:"regressed"`
+	Fixed       int        `json:"fixed"`
+	Removed     int        `json:"removed"`
+	Added       int        `json:"added"`
+	AddedFailed int        `json:"added_failed"`
+}
+
+// SummarizeDiff classifies and counts diff items.
+func SummarizeDiff(items []DiffItem) DiffSummary {
+	s := DiffSummary{Items: items}
+	for _, it := range items {
+		switch {
+		case it.Change == "regressed":
+			s.Regressed++
+		case it.Change == "fixed":
+			s.Fixed++
+		case it.Change == "removed":
+			s.Removed++
+		case it.Change == "added":
+			s.Added++
+			if it.To == "FAIL" {
+				s.AddedFailed++
+			}
+		}
+	}
+	return s
 }
 
 // Diff compares two reports and classifies per-sample changes.
@@ -134,7 +165,11 @@ func LoadReport(path string) (*Report, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err
 	}
-	if r.Schema != Schema {
+	switch r.Schema {
+	case Schema, SchemaV0, "":
+		r.Schema = Schema
+		normalizeReport(&r)
+	default:
 		return nil, fmt.Errorf("unexpected report schema %q (want %q)", r.Schema, Schema)
 	}
 	return &r, nil

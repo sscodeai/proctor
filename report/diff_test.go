@@ -25,6 +25,18 @@ func TestDiffRemovedAndAdded(t *testing.T) {
 	}
 }
 
+func TestSummarizeDiff(t *testing.T) {
+	s := SummarizeDiff([]DiffItem{
+		{Sample: "a", Change: "regressed", To: "FAIL"},
+		{Sample: "b", Change: "fixed", To: "PASS"},
+		{Sample: "c", Change: "removed"},
+		{Sample: "d", Change: "added", To: "FAIL"},
+	})
+	if s.Regressed != 1 || s.Fixed != 1 || s.Removed != 1 || s.Added != 1 || s.AddedFailed != 1 {
+		t.Errorf("unexpected summary: %+v", s)
+	}
+}
+
 func TestFillMeta(t *testing.T) {
 	r := &Report{Samples: []SampleReport{{Sample: "s1"}}}
 	samples := []trajectory.Sample{{
@@ -59,5 +71,26 @@ func TestLoadReportRejectsUnknownSchema(t *testing.T) {
 	}
 	if _, err := LoadReport(path); err == nil {
 		t.Fatal("expected schema validation error")
+	}
+}
+
+func TestLoadReportMigratesLegacySchema(t *testing.T) {
+	path := t.TempDir() + "/legacy.json"
+	legacy := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}]}],"summary":[]}`
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := LoadReport(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Schema != Schema {
+		t.Errorf("schema not migrated: %s", r.Schema)
+	}
+	if len(r.Summary) != 1 || r.Summary[0].Total != 1 {
+		t.Errorf("summary not recomputed: %+v", r.Summary)
+	}
+	if !r.Failed || len(r.Samples) != 1 || r.Samples[0].Passed {
+		t.Errorf("legacy pass state not recomputed: %+v", r)
 	}
 }

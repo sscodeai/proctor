@@ -268,6 +268,7 @@ func parseReportFlag(s string) (model, ds, path string, err error) {
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	reportPath := fs.String("report", "", "path to report JSON to visualize")
+	baseReport := fs.String("base-report", "", "optional base report JSON for the V1/V2 diff view")
 	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
 	basePath := fs.String("base", "/", "base path prefix")
 	auth := fs.String("auth", "", `"user:password" HTTP basic auth (recommended when binding a public address)`)
@@ -285,7 +286,12 @@ func runServe(args []string) error {
 			fmt.Fprintf(os.Stderr, "warning: --addr %s is not loopback and --auth is empty; the report may contain sensitive trajectories\n", *addr)
 		}
 	}
-	srv := &web.Server{ReportPath: *reportPath, BasePath: *basePath, BasicAuth: *auth}
+	srv := &web.Server{
+		ReportPath:     *reportPath,
+		BaseReportPath: *baseReport,
+		BasePath:       *basePath,
+		BasicAuth:      *auth,
+	}
 	fmt.Fprintf(os.Stderr, "proctor: visualization UI at http://%s%s\n", *addr, *basePath)
 	return http.ListenAndServe(*addr, srv.Handler())
 }
@@ -605,24 +611,12 @@ func runDiff(args []string) error {
 	}
 
 	// Summary counts.
-	regressed, fixed, removed, addedFailed := 0, 0, 0, 0
-	for _, it := range items {
-		switch {
-		case it.Change == "regressed":
-			regressed++
-		case it.Change == "fixed":
-			fixed++
-		case it.Change == "removed":
-			removed++
-		case it.Change == "added" && it.To == "FAIL":
-			addedFailed++
-		}
-	}
+	summary := report.SummarizeDiff(items)
 	fmt.Fprintf(w, "\n%d regressed, %d fixed, %d removed, %d added-and-failing\n",
-		regressed, fixed, removed, addedFailed)
-	if regressed > 0 || removed > 0 || addedFailed > 0 {
+		summary.Regressed, summary.Fixed, summary.Removed, summary.AddedFailed)
+	if summary.Regressed > 0 || summary.Removed > 0 || summary.AddedFailed > 0 {
 		return fmt.Errorf("diff: %d regressed, %d removed, %d added-and-failing sample(s)",
-			regressed, removed, addedFailed)
+			summary.Regressed, summary.Removed, summary.AddedFailed)
 	}
 	return nil
 }

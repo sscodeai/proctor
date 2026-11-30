@@ -54,6 +54,29 @@ func TestParseOpenAITrace(t *testing.T) {
 	}
 }
 
+func TestParseOpenAITraceMultimodalContent(t *testing.T) {
+	data := []byte(`{
+		"messages": [
+			{"role": "user", "content": [
+				{"type": "text", "text": "what is this? "},
+				{"type": "image_url", "image_url": {"url": "https://example.com/x.png"}}
+			]},
+			{"role": "assistant", "content": [{"type": "text", "text": "a cat"}]}
+		]
+	}`)
+	samples, ok, err := ParseOpenAITrace(data)
+	if err != nil || !ok {
+		t.Fatalf("parse: ok=%v err=%v", ok, err)
+	}
+	s := samples[0]
+	if !strings.Contains(s.Input, "what is this?") || !strings.Contains(s.Input, "[image: https://example.com/x.png]") {
+		t.Errorf("multimodal user content not flattened: %q", s.Input)
+	}
+	if len(s.Turns) != 2 || s.Turns[1].Content != "a cat" {
+		t.Errorf("assistant multimodal content: %+v", s.Turns)
+	}
+}
+
 func TestParseOpenAITraceNotTrace(t *testing.T) {
 	// A plain samples array should not be treated as an OpenAI trace.
 	data := []byte(`{"samples": [{"name": "a", "input": "x"}]}`)

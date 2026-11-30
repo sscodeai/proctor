@@ -23,6 +23,8 @@ var staticFS embed.FS
 type Server struct {
 	// ReportPath is a JSON report file to display.
 	ReportPath string
+	// BaseReportPath is an optional older report for the V1/V2 diff view.
+	BaseReportPath string
 	// BasePath prefixes all routes (e.g. "/proctor" behind a reverse proxy).
 	BasePath string
 	// BasicAuth, when non-empty, is a "user:password" credential required for
@@ -91,8 +93,25 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
-	// Diff requires a base report; if not configured, return empty.
-	http.Error(w, "diff endpoint not configured", http.StatusNotImplemented)
+	if s.BaseReportPath == "" {
+		http.Error(w, "diff endpoint not configured (serve --base-report)", http.StatusNotImplemented)
+		return
+	}
+	if s.ReportPath == "" {
+		http.Error(w, "no current report configured", http.StatusBadRequest)
+		return
+	}
+	base, err := report.LoadReport(s.BaseReportPath)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("load base report: %v", err), http.StatusInternalServerError)
+		return
+	}
+	current, err := report.LoadReport(s.ReportPath)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("load current report: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, report.SummarizeDiff(report.Diff(base, current)))
 }
 
 func basicAuth(creds string, next http.Handler) http.Handler {

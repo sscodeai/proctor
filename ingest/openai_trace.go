@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/sscodeai/proctor/trajectory"
 )
@@ -29,8 +30,8 @@ import (
 // builds the Turns view for multi-turn metrics.
 
 type openAIMessage struct {
-	Role      string `json:"role"`
-	Content   string `json:"content"`
+	Role      string        `json:"role"`
+	Content   openAIContent `json:"content"`
 	ToolCalls []struct {
 		ID       string `json:"id"`
 		Type     string `json:"type"`
@@ -40,6 +41,54 @@ type openAIMessage struct {
 		} `json:"function"`
 	} `json:"tool_calls"`
 	ToolCallID string `json:"tool_call_id"`
+}
+
+// openAIContent accepts a plain string or the multimodal parts array used by
+// chat-completion exports. Images are rendered as a short marker so the
+// trajectory remains text-only for metrics.
+type openAIContent string
+
+func (c *openAIContent) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*c = openAIContent(s)
+		return nil
+	}
+	var parts []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL *struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+	}
+	if err := json.Unmarshal(data, &parts); err == nil {
+		var b strings.Builder
+		for _, p := range parts {
+			switch p.Type {
+			case "text", "input_text", "output_text":
+				b.WriteString(p.Text)
+			case "image_url", "input_image":
+				if p.ImageURL != nil && p.ImageURL.URL != "" {
+					b.WriteString("[image: " + p.ImageURL.URL + "]")
+				} else {
+					b.WriteString("[image]")
+				}
+			default:
+				if p.Text != "" {
+					b.WriteString(p.Text)
+				} else {
+					b.WriteString("[" + p.Type + "]")
+				}
+			}
+		}
+		*c = openAIContent(b.String())
+		return nil
+	}
+	var raw any
+	if err := json.Unmarshal(data, &raw); err == nil {
+		*c = openAIContent(fmt.Sprint(raw))
+	}
+	return nil
 }
 
 type openAITrace struct {
@@ -81,7 +130,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 		switch msg.Role {
 		case "user":
 			if s.Input == "" {
-				s.Input = msg.Content
+				s.Input = string(msg.Content)
 			}
 		case "assistant":
 			// Tool calls in the assistant message become tool_call steps.
@@ -107,7 +156,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 				s.Steps = append(s.Steps, trajectory.Step{
 					Index: stepIdx,
 					Kind:  trajectory.StepReasoning,
-					Text:  msg.Content,
+					Text:  string(msg.Content),
 				})
 				stepIdx++
 			}
@@ -117,7 +166,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 			s.Steps = append(s.Steps, trajectory.Step{
 				Index:  stepIdx,
 				Kind:   trajectory.StepObservation,
-				Text:   msg.Content,
+				Text:   string(msg.Content),
 				SpanID: msg.ToolCallID,
 			})
 			stepIdx++
@@ -136,12 +185,12 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 			if s.Meta["system"] != "" {
 				s.Meta["system"] += "\n"
 			}
-			s.Meta["system"] += msg.Content
+			s.Meta["system"] += string(msg.Content)
 		case "user":
-			s.Turns = append(s.Turns, trajectory.Turn{Role: "user", Content: msg.Content})
+			s.Turns = append(s.Turns, trajectory.Turn{Role: "user", Content: string(msg.Content)})
 			currentTurn = -1
 		case "assistant":
-			t := trajectory.Turn{Role: "assistant", Content: msg.Content}
+			t := trajectory.Turn{Role: "assistant", Content: string(msg.Content)}
 			for _, tc := range msg.ToolCalls {
 				args := parseToolArgs(tc.Function.Arguments)
 				t.ToolCalls = append(t.ToolCalls, trajectory.ToolCall{Name: tc.Function.Name, Args: args, Type: tc.Type})
@@ -161,7 +210,7 @@ func openAITraceToSample(tr openAITrace) (trajectory.Sample, error) {
 				idx = mapped
 			}
 			if idx >= 0 && idx < len(s.Turns) {
-				s.Turns[idx].Content += " [tool: " + msg.Content + "]"
+				s.Turns[idx].Content += " [tool: " + string(msg.Content) + "]"
 			}
 		}
 	}

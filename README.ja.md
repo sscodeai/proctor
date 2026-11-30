@@ -64,7 +64,7 @@
 
 ### エンジニアリングループ
 - **軌跡の取り込み** — OpenAI chat 形式 & LangGraph エクスポート → Sample(記録してから評価、実行時計装なし)
-- **レポート** — JSON(`proctor-report/v1`、CI アーティファクト) + Markdown
+- **レポート** — JSON(`proctor-report/v1`、CI アーティファクト) + Markdown。旧 unversioned / v0 レポートは読み込み時に移行
 - **V1 vs V2 diff** — 悪化 / 改善 / 追加 / 削除 + 根本原因の変化検出
 - **CI ゲート** — `--config gate.yaml`、終了コード 0/1
 - **可視化 UI** — 依存ゼロの Web ダッシュボード(バイナリに内蔵)
@@ -95,6 +95,9 @@ export LLM_MODEL=deepseek-chat
 
 # 可視化(公開アドレスに bind する場合は --auth user:pass を追加)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
+
+# V1/V2 diff パネル付きで可視化
+./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
 
 # バージョン比較 + CI ゲート
 ./proctor diff --base v1.json --current v2.json

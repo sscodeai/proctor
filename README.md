@@ -64,7 +64,7 @@ Three questions every agent team needs answered — and most eval tools only ans
 
 ### Engineering loop
 - **Trajectory ingestion** — OpenAI chat format & LangGraph exports → Sample (record-then-evaluate, no runtime instrumentation)
-- **Reports** — JSON (`proctor-report/v1`, CI artifact) + Markdown
+- **Reports** — JSON (`proctor-report/v1`, CI artifact) + Markdown; legacy unversioned / v0 reports are migrated on load
 - **V1 vs V2 diff** — regressed / fixed / added / removed + root-cause change detection
 - **CI gate** — `--config gate.yaml`, exit code 0/1
 - **Visualization UI** — zero-dependency web dashboard (embedded in the binary)
@@ -95,6 +95,9 @@ export LLM_MODEL=deepseek-chat
 
 # Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
+
+# Visualize with the V1/V2 diff panel
+./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
 
 # Version compare + CI gate
 ./proctor diff --base v1.json --current v2.json

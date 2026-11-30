@@ -16,6 +16,9 @@ import (
 // Schema is the fixed report schema version.
 const Schema = "proctor-report/v1"
 
+// SchemaV0 is the legacy unversioned/v0 schema accepted by LoadReport.
+const SchemaV0 = "proctor-report/v0"
+
 // SampleReport is one sample's metrics + attribution + trajectory.
 type SampleReport struct {
 	Sample      string                   `json:"sample"`
@@ -63,32 +66,9 @@ func Build(commit string, perSample map[string][]trajectory.Result, attrib map[s
 	}
 	sort.Strings(names)
 
-	metricTotals := map[string]*MetricSummary{}
-	r := Report{Schema: Schema, Commit: commit, Failed: false}
-
+	r := Report{Schema: Schema, Commit: commit}
 	for _, name := range names {
-		results := perSample[name]
-		passed := true
-		for _, res := range results {
-			if !res.Passed {
-				passed = false
-				r.Failed = true
-			}
-			if res.Skipped {
-				continue
-			}
-			ms, ok := metricTotals[res.Metric]
-			if !ok {
-				ms = &MetricSummary{Metric: res.Metric}
-				metricTotals[res.Metric] = ms
-			}
-			ms.Total++
-			ms.MeanScore += res.Score
-			if res.Passed {
-				ms.Passed++
-			}
-		}
-		sr := SampleReport{Sample: name, Results: results, Passed: passed}
+		sr := SampleReport{Sample: name, Results: perSample[name]}
 		if st, ok := steps[name]; ok {
 			sr.Steps = st
 		}
@@ -97,22 +77,70 @@ func Build(commit string, perSample map[string][]trajectory.Result, attrib map[s
 		}
 		r.Samples = append(r.Samples, sr)
 	}
-
-	// Compute summaries.
-	names = make([]string, 0, len(metricTotals))
-	for n := range metricTotals {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		ms := metricTotals[n]
-		if ms.Total > 0 {
-			ms.PassRate = float64(ms.Passed) / float64(ms.Total)
-			ms.MeanScore = ms.MeanScore / float64(ms.Total)
-		}
-		r.Summary = append(r.Summary, *ms)
-	}
+	normalizeReport(&r)
 	return r
+}
+
+// normalizeReport recomputes sample pass/fail state and metric summaries from
+// the per-sample results. It is shared by Build and legacy-report migration.
+func normalizeReport(r *Report) {
+	hasResults := false
+	for _, s := range r.Samples {
+		if len(s.Results) > 0 {
+			hasResults = true
+			break
+		}
+	}
+
+	if hasResults {
+		metricTotals := map[string]*MetricSummary{}
+		for i := range r.Samples {
+			s := &r.Samples[i]
+			passed := true
+			for _, res := range s.Results {
+				if !res.Passed {
+					passed = false
+				}
+				if res.Skipped {
+					continue
+				}
+				ms, ok := metricTotals[res.Metric]
+				if !ok {
+					ms = &MetricSummary{Metric: res.Metric}
+					metricTotals[res.Metric] = ms
+				}
+				ms.Total++
+				ms.MeanScore += res.Score
+				if res.Passed {
+					ms.Passed++
+				}
+			}
+			s.Passed = passed
+		}
+
+		names := make([]string, 0, len(metricTotals))
+		for n := range metricTotals {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		r.Summary = r.Summary[:0]
+		for _, n := range names {
+			ms := metricTotals[n]
+			if ms.Total > 0 {
+				ms.PassRate = float64(ms.Passed) / float64(ms.Total)
+				ms.MeanScore /= float64(ms.Total)
+			}
+			r.Summary = append(r.Summary, *ms)
+		}
+	}
+
+	r.Failed = false
+	for _, s := range r.Samples {
+		if !s.Passed {
+			r.Failed = true
+			break
+		}
+	}
 }
 
 // FillMeta copies human-facing sample inputs into the report so renderers (the
