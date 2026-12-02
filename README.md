@@ -78,6 +78,7 @@ go build ./cmd/proctor
 
 # Deterministic evaluation (zero LLM cost)
 ./proctor eval --dataset examples/golden.json --format markdown
+cat examples/golden.json | ./proctor eval --dataset - --format markdown
 
 # With LLM-as-Judge metrics (any OpenAI-compatible endpoint)
 export LLM_BASE_URL=https://api.deepseek.com/v1
@@ -115,6 +116,9 @@ export LLM_MODEL=deepseek-chat
 
 # Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
+
+# TLS
+./proctor serve --report report.json --tls-cert cert.pem --tls-key key.pem
 
 # Visualize with the V1/V2 diff panel
 ./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787

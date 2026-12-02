@@ -74,6 +74,17 @@ func TestLoadReportRejectsUnknownSchema(t *testing.T) {
 	}
 }
 
+func TestLoadReportRejectsDuplicateSamples(t *testing.T) {
+	path := t.TempDir() + "/dup.json"
+	data := `{"schema":"proctor-report/v1","samples":[{"sample":"s"},{"sample":"s"}]}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReport(path); err == nil {
+		t.Fatal("expected duplicate sample error")
+	}
+}
+
 func TestLoadReportMigratesLegacySchema(t *testing.T) {
 	path := t.TempDir() + "/legacy.json"
 	legacy := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}]}],"summary":[]}`

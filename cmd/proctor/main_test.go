@@ -83,6 +83,45 @@ func TestEvalRejectsDuplicateSampleNames(t *testing.T) {
 	}
 }
 
+func TestValidateTLS(t *testing.T) {
+	if err := validateTLS("", ""); err != nil {
+		t.Errorf("empty TLS config should be valid: %v", err)
+	}
+	if err := validateTLS("cert.pem", ""); err == nil {
+		t.Error("cert without key should fail")
+	}
+	if err := validateTLS("", "key.pem"); err == nil {
+		t.Error("key without cert should fail")
+	}
+	if err := validateTLS("cert.pem", "key.pem"); err != nil {
+		t.Errorf("cert+key should be valid: %v", err)
+	}
+}
+
+func TestLoadDatasetStdin(t *testing.T) {
+	old := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = r
+	defer func() {
+		os.Stdin = old
+		r.Close()
+	}()
+	go func() {
+		_, _ = w.WriteString(`{"samples":[{"name":"stdin_sample"}]}`)
+		w.Close()
+	}()
+	samples, err := loadDataset("-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 1 || samples[0].Name != "stdin_sample" {
+		t.Errorf("unexpected stdin samples: %+v", samples)
+	}
+}
+
 func TestMigrateCommand(t *testing.T) {
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "legacy.json")

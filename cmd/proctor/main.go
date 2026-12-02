@@ -72,11 +72,23 @@ func run(args []string) error {
 	}
 }
 
+// loadDataset reads a dataset path, or stdin when path is "-".
+func loadDataset(path string) ([]trajectory.Sample, error) {
+	if path == "-" {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("read stdin: %w", err)
+		}
+		return ingest.ParseSamples(data, "stdin.json")
+	}
+	return ingest.LoadSamples(path)
+}
+
 // runAlign measures judge-vs-human agreement: dataset (with human labels) +
 // report (judge scores) -> alignment report.
 func runAlign(args []string) error {
 	fs := flag.NewFlagSet("align", flag.ExitOnError)
-	dataset := fs.String("dataset", "", "dataset file with human labels (samples[].labels)")
+	dataset := fs.String("dataset", "", "dataset file with human labels (samples[].labels), or - for stdin")
 	reportPath := fs.String("report", "", "report JSON produced by eval --judge")
 	threshold := fs.Float64("threshold", 0.5, "judge pass threshold for binarization")
 	out := fs.String("out", "", "output file (default stdout)")
@@ -93,7 +105,7 @@ func runAlign(args []string) error {
 		return fmt.Errorf("unknown format %q (json|markdown)", *format)
 	}
 
-	samples, err := ingest.LoadSamples(*dataset)
+	samples, err := loadDataset(*dataset)
 	if err != nil {
 		return fmt.Errorf("load dataset: %w", err)
 	}
@@ -275,7 +287,12 @@ func runServe(args []string) error {
 	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
 	basePath := fs.String("base", "/", "base path prefix")
 	auth := fs.String("auth", "", `"user:password" HTTP basic auth (recommended when binding a public address)`)
+	tlsCert := fs.String("tls-cert", "", "TLS certificate file (requires --tls-key)")
+	tlsKey := fs.String("tls-key", "", "TLS private key file (requires --tls-cert)")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := validateTLS(*tlsCert, *tlsKey); err != nil {
 		return err
 	}
 	if *reportPath == "" {
@@ -303,8 +320,22 @@ func runServe(args []string) error {
 		BasePath:       *basePath,
 		BasicAuth:      *auth,
 	}
-	fmt.Fprintf(os.Stderr, "proctor: visualization UI at http://%s%s\n", *addr, *basePath)
+	scheme := "http"
+	if *tlsCert != "" {
+		scheme = "https"
+	}
+	fmt.Fprintf(os.Stderr, "proctor: visualization UI at %s://%s%s\n", scheme, *addr, *basePath)
+	if *tlsCert != "" {
+		return http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, srv.Handler())
+	}
 	return http.ListenAndServe(*addr, srv.Handler())
+}
+
+func validateTLS(cert, key string) error {
+	if (cert == "") != (key == "") {
+		return fmt.Errorf("--tls-cert and --tls-key must be set together")
+	}
+	return nil
 }
 
 // buildJudge constructs a JudgeFunc from env if LLM creds exist, else nil.
@@ -464,7 +495,7 @@ func normalizeModels(raw []string) []string {
 
 func runEval(args []string) error {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
-	dataset := fs.String("dataset", "", "path to dataset file (.json or .jsonl)")
+	dataset := fs.String("dataset", "", "path to dataset file (.json or .jsonl), or - for stdin (JSON)")
 	out := fs.String("out", "", "output file path (default stdout)")
 	format := fs.String("format", "json", "report format: json | markdown")
 	commit := fs.String("commit", "", "version label (V1/V2) recorded in the report")
@@ -503,7 +534,7 @@ func runEval(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	samples, err := ingest.LoadSamples(*dataset)
+	samples, err := loadDataset(*dataset)
 	if err != nil {
 		return fmt.Errorf("load dataset: %w", err)
 	}

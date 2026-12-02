@@ -172,7 +172,24 @@ func LoadReport(path string) (*Report, error) {
 	default:
 		return nil, fmt.Errorf("unexpected report schema %q (want %q)", r.Schema, Schema)
 	}
+	if err := validateSampleNames(&r); err != nil {
+		return nil, err
+	}
 	return &r, nil
+}
+
+func validateSampleNames(r *Report) error {
+	seen := map[string]bool{}
+	for _, s := range r.Samples {
+		if s.Sample == "" {
+			continue
+		}
+		if seen[s.Sample] {
+			return fmt.Errorf("duplicate sample name %q in report", s.Sample)
+		}
+		seen[s.Sample] = true
+	}
+	return nil
 }
 
 func status(passed bool) string {

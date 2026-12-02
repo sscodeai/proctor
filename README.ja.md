@@ -78,6 +78,7 @@ go build ./cmd/proctor
 
 # 決定的評価(LLM コストゼロ)
 ./proctor eval --dataset examples/golden.json --format markdown
+cat examples/golden.json | ./proctor eval --dataset - --format markdown
 
 # LLM-as-Judge メトリクス付き(任意の OpenAI 互換エンドポイント)
 export LLM_BASE_URL=https://api.deepseek.com/v1
@@ -115,6 +116,9 @@ export LLM_MODEL=deepseek-chat
 
 # 可視化(公開アドレスに bind する場合は --auth user:pass を追加)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
+
+# TLS
+./proctor serve --report report.json --tls-cert cert.pem --tls-key key.pem
 
 # V1/V2 diff パネル付きで可視化
 ./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
