@@ -121,8 +121,14 @@ func TestHandlerDiffEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	basePath := filepath.Join(dir, "base.json")
 	currentPath := filepath.Join(dir, "current.json")
-	base := `{"schema":"proctor-report/v1","samples":[{"sample":"s","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[],"failed":false}`
-	current := `{"schema":"proctor-report/v1","samples":[{"sample":"s","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}]}],"summary":[],"failed":true}`
+	base := `{"schema":"proctor-report/v1","samples":[
+		{"sample":"regressed","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]},
+		{"sample":"fixed","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.2,"step_idx":-1}]}
+	],"summary":[],"failed":false}`
+	current := `{"schema":"proctor-report/v1","samples":[
+		{"sample":"regressed","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}]},
+		{"sample":"fixed","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}
+	],"summary":[],"failed":true}`
 	if err := os.WriteFile(basePath, []byte(base), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +143,22 @@ func TestHandlerDiffEndpoint(t *testing.T) {
 		t.Fatalf("diff: got %d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"regressed": 1`) || !strings.Contains(body, `"sample": "s"`) {
+	if !strings.Contains(body, `"regressed": 1`) || !strings.Contains(body, `"fixed": 1`) ||
+		!strings.Contains(body, `"sample": "regressed"`) {
 		t.Errorf("unexpected diff body: %s", body)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff?change=regressed", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered diff: got %d", rec.Code)
+	}
+	filtered := rec.Body.String()
+	if !strings.Contains(filtered, `"sample": "regressed"`) || strings.Contains(filtered, `"sample": "fixed"`) {
+		t.Errorf("filtered diff returned wrong samples: %s", filtered)
+	}
+	if !strings.Contains(filtered, `"fixed": 0`) {
+		t.Errorf("filtered diff counts not recomputed: %s", filtered)
 	}
 
 	// Without a base report the endpoint is explicitly unavailable.

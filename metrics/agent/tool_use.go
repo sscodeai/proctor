@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/sscodeai/proctor/metrics/judge"
 	"github.com/sscodeai/proctor/trajectory"
@@ -57,8 +58,7 @@ func (m ToolUse) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.
 }
 
 func (m ToolUse) buildPrompt(s trajectory.Sample) string {
-	var b []byte
-	b = append(b, []byte(untrustedNotice+"Evaluate the multi-turn tool usage of this conversation.\n\nTask: "+s.Input+"\n\nConversation:\n")...)
+	var conv strings.Builder
 	if len(s.Turns) > 0 {
 		for i, t := range s.Turns {
 			line := fmt.Sprintf("[%d] %s: %s", i, t.Role, t.Content)
@@ -66,7 +66,7 @@ func (m ToolUse) buildPrompt(s trajectory.Sample) string {
 				args, _ := json.Marshal(t.ToolCalls)
 				line += fmt.Sprintf(" (tools: %s)", args)
 			}
-			b = append(b, []byte(line+"\n")...)
+			conv.WriteString(line + "\n")
 		}
 	} else {
 		// Single-turn trajectory fallback: render steps, not an empty
@@ -77,9 +77,11 @@ func (m ToolUse) buildPrompt(s trajectory.Sample) string {
 				args, _ := json.Marshal(st.ToolCall)
 				line += fmt.Sprintf(" (tool: %s)", args)
 			}
-			b = append(b, []byte(line+"\n")...)
+			conv.WriteString(line + "\n")
 		}
 	}
-	b = append(b, []byte("\nReturn JSON:\n{\n\"tool_selection\": {\"passed\": bool, \"score\": <0..1>, \"reason\": \"<short>\"},\n\"argument_correctness\": {\"passed\": bool, \"score\": <0..1>, \"reason\": \"<short>\"}\n}")...)
-	return string(b)
+	return untrustedNotice +
+		"Evaluate the multi-turn tool usage of this conversation.\n\n" +
+		"Task: " + s.Input + "\n\nConversation:\n" + untrustedBlock(conv.String()) + "\n\n" +
+		"Return JSON:\n{\n\"tool_selection\": {\"passed\": bool, \"score\": <0..1>, \"reason\": \"<short>\"},\n\"argument_correctness\": {\"passed\": bool, \"score\": <0..1>, \"reason\": \"<short>\"}\n}"
 }

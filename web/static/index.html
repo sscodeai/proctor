@@ -41,6 +41,7 @@
   .sample { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; }
   .sample-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
   .sample-header h2 { font-size: 16px; flex: 1; }
+  .sample-header select { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
   .sample-header .input { color: var(--muted); font-size: 12px; width: 100%; }
 
   .metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
@@ -113,26 +114,40 @@ function badge(passed) {
   return passed ? '<span class="badge pass">PASS</span>' : '<span class="badge fail">FAIL</span>';
 }
 
+let diffData = null;
+
 async function loadDiff() {
   try {
     const res = await fetch('api/diff');
     if (!res.ok) return;
-    renderDiff(await res.json());
+    diffData = await res.json();
+    renderDiff('all');
   } catch (e) {
     // Diff view is optional; ignore failures.
   }
 }
 
-function renderDiff(d) {
+function renderDiff(filter) {
   const el = document.getElementById('diff');
-  const items = d && d.items ? d.items : [];
-  let html = '<div class="sample"><div class="sample-header"><h2>Diff vs base</h2></div>';
+  if (!diffData) return;
+  const all = diffData.items || [];
+  const items = filter && filter !== 'all'
+    ? all.filter(it => it.change === filter)
+    : all;
+  const count = kind => items.filter(it => it.change === kind).length;
+  const addedFailed = items.filter(it => it.change === 'added' && it.to === 'FAIL').length;
+  const opts = [['all', 'all'], ['regressed', 'regressed'], ['fixed', 'fixed'],
+    ['removed', 'removed'], ['added', 'added']];
+  let html = '<div class="sample"><div class="sample-header"><h2>Diff vs base</h2>' +
+    '<select id="diff-filter" onchange="renderDiff(this.value)">' +
+    opts.map(([v, label]) => '<option value="' + v + '"' + (filter === v ? ' selected' : '') + '>' + label + '</option>').join('') +
+    '</select></div>';
   html += '<div class="sub">' +
-    (d.regressed || 0) + ' regressed · ' +
-    (d.fixed || 0) + ' fixed · ' +
-    (d.removed || 0) + ' removed · ' +
-    (d.added || 0) + ' added · ' +
-    (d.added_failed || 0) + ' added-failing</div>';
+    count('regressed') + ' regressed · ' +
+    count('fixed') + ' fixed · ' +
+    count('removed') + ' removed · ' +
+    count('added') + ' added · ' +
+    addedFailed + ' added-failing</div>';
   if (!items.length) {
     html += '<div class="ttext">No sample changes.</div></div>';
     el.innerHTML = html;

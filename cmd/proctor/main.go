@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -79,7 +80,15 @@ func loadDataset(path string) ([]trajectory.Sample, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read stdin: %w", err)
 		}
-		return ingest.ParseSamples(data, "stdin.json")
+		samples, err := ingest.ParseSamples(data, "stdin.json")
+		if err == nil {
+			return samples, nil
+		}
+		// Fall back to JSONL for concatenated one-object-per-line input.
+		if l, lineErr := ingest.ParseSamples(data, "stdin.jsonl"); lineErr == nil {
+			return l, nil
+		}
+		return nil, err
 	}
 	return ingest.LoadSamples(path)
 }
@@ -389,6 +398,7 @@ type juryJudgeSpec struct {
 	BaseURL            string  `json:"base_url"`
 	APIKey             string  `json:"api_key"`
 	APIKeyEnv          string  `json:"api_key_env"`
+	APIKeyFile         string  `json:"api_key_file"`
 	InputPricePerMTok  float64 `json:"input_price_per_mtok"`
 	OutputPricePerMTok float64 `json:"output_price_per_mtok"`
 }
@@ -425,6 +435,13 @@ func buildJudgeFromConfig(path, cacheDir string, rps float64, meter *judge.Meter
 		key := spec.APIKey
 		if key == "" && spec.APIKeyEnv != "" {
 			key = os.Getenv(spec.APIKeyEnv)
+		}
+		if key == "" && spec.APIKeyFile != "" {
+			data, err := os.ReadFile(spec.APIKeyFile)
+			if err != nil {
+				return nil, fmt.Errorf("judge[%d] api_key_file: %w", i, err)
+			}
+			key = strings.TrimSpace(string(data))
 		}
 		if key == "" {
 			key = os.Getenv("LLM_API_KEY")
@@ -750,8 +767,8 @@ func runDiff(args []string) error {
 // current schema.
 func runMigrate(args []string) error {
 	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
-	reportPath := fs.String("report", "", "report JSON to migrate")
-	out := fs.String("out", "", "output file (default stdout)")
+	reportPath := fs.String("report", "", "report JSON file, or a directory of .json reports")
+	out := fs.String("out", "", "output file, or output directory when --report is a directory")
 	format := fs.String("format", "json", "output format: json | markdown")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -764,21 +781,65 @@ func runMigrate(args []string) error {
 	default:
 		return fmt.Errorf("unknown format %q (json|markdown)", *format)
 	}
-	r, err := report.LoadReport(*reportPath)
+
+	info, err := os.Stat(*reportPath)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		if *out == "" || *out == "-" {
+			return fmt.Errorf("--out must be a directory when --report is a directory")
+		}
+		if err := os.MkdirAll(*out, 0o755); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(*reportPath)
+		if err != nil {
+			return err
+		}
+		migrated, failed := 0, 0
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+				continue
+			}
+			inPath := filepath.Join(*reportPath, entry.Name())
+			name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+			ext := ".json"
+			if *format == "markdown" || *format == "md" {
+				ext = ".md"
+			}
+			outPath := filepath.Join(*out, name+ext)
+			if err := migrateReportFile(inPath, outPath, *format); err != nil {
+				failed++
+				fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", inPath, err)
+				continue
+			}
+			migrated++
+		}
+		if failed > 0 {
+			return fmt.Errorf("migrate: %d file(s) failed", failed)
+		}
+		fmt.Fprintf(os.Stderr, "migrate: %d report(s) -> %s\n", migrated, *out)
+		return nil
+	}
+	return migrateReportFile(*reportPath, *out, *format)
+}
+
+func migrateReportFile(inPath, outPath, format string) error {
+	r, err := report.LoadReport(inPath)
 	if err != nil {
 		return fmt.Errorf("load report: %w", err)
 	}
-
 	var w *os.File = os.Stdout
-	if *out != "" && *out != "-" {
-		f, err := os.Create(*out)
+	if outPath != "" && outPath != "-" {
+		f, err := os.Create(outPath)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
 		w = f
 	}
-	switch *format {
+	switch format {
 	case "json":
 		if err := r.WriteJSON(w); err != nil {
 			return err
@@ -788,7 +849,7 @@ func runMigrate(args []string) error {
 			return err
 		}
 	}
-	fmt.Fprintf(os.Stderr, "migrate: %s -> schema %s\n", *reportPath, report.Schema)
+	fmt.Fprintf(os.Stderr, "migrate: %s -> schema %s\n", inPath, report.Schema)
 	return nil
 }
 

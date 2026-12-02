@@ -79,6 +79,7 @@ go build ./cmd/proctor
 # 決定的評価(LLM コストゼロ)
 ./proctor eval --dataset examples/golden.json --format markdown
 cat examples/golden.json | ./proctor eval --dataset - --format markdown
+# stdin は JSON または 1 行 1 JSON(JSONL)を受け付けます
 
 # LLM-as-Judge メトリクス付き(任意の OpenAI 互換エンドポイント)
 export LLM_BASE_URL=https://api.deepseek.com/v1
@@ -110,9 +111,13 @@ export LLM_MODEL=deepseek-chat
 }
 ```
 
+`api_key_env` はキーをファイルに書かずに済みます。`api_key_file` も利用可能です。
+
 ```bash
 # 旧/unversioned レポートを proctor-report/v1 に移行
 ./proctor migrate --report old.json --out v1.json
+# ディレクトリ一括移行
+./proctor migrate --report old-reports/ --out migrated/
 
 # 可視化(公開アドレスに bind する場合は --auth user:pass を追加)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
@@ -122,6 +127,7 @@ export LLM_MODEL=deepseek-chat
 
 # V1/V2 diff パネル付きで可視化
 ./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
+# API フィルタ: /api/diff?change=regressed,removed
 
 # バージョン比較 + CI ゲート
 ./proctor diff --base v1.json --current v2.json

@@ -117,18 +117,20 @@ func toolCallSteps(s trajectory.Sample) []toolCallStep {
 
 func (m ArgumentCorrectness) buildPrompt(s trajectory.Sample) string {
 	// Render the trajectory with step indices so the judge can reference them.
-	var b []byte
-	b = append(b, []byte(untrustedNotice+"Evaluate whether each tool call's arguments are correct and sufficient to accomplish the task.\n\nTask: "+s.Input+"\n\nTrajectory:\n")...)
+	var traj strings.Builder
 	for _, st := range s.EffectiveSteps() {
 		line := fmt.Sprintf("%d. [%s] %s", st.Index, st.Kind, st.Text)
 		if st.ToolCall != nil {
 			args, _ := json.Marshal(st.ToolCall.Args)
 			line += fmt.Sprintf(" -> %s(%s)", st.ToolCall.Name, args)
 		}
-		b = append(b, []byte(line+"\n")...)
+		traj.WriteString(line + "\n")
 	}
-	b = append(b, []byte("\nFor each tool_call step, return one verdict. Do not omit any tool_call step. JSON:\n{\"verdicts\": [{\"step_index\": <int>, \"verdict\": \"yes|no\", \"reason\": \"<short>\"}]}")...)
-	return string(b)
+	return untrustedNotice +
+		"Evaluate whether each tool call's arguments are correct and sufficient to accomplish the task.\n\n" +
+		"Task: " + s.Input + "\n\nTrajectory:\n" + untrustedBlock(traj.String()) + "\n\n" +
+		"For each tool_call step, return one verdict. Do not omit any tool_call step. JSON:\n" +
+		`{"verdicts": [{"step_index": <int>, "verdict": "yes|no", "reason": "<short>"}]}`
 }
 
 func joinReasons(reasons []string, max int) string {

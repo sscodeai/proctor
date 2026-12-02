@@ -114,5 +114,5 @@ func formatStepsForPrompt(steps []trajectory.Step) string {
 		}
 		out += line + "\n"
 	}
-	return out
+	return untrustedBlock(out)
 }

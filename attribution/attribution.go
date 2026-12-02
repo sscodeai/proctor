@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/sscodeai/proctor/metrics/judge"
 	"github.com/sscodeai/proctor/trajectory"
@@ -233,5 +234,16 @@ func formatSteps(steps []trajectory.Step) string {
 		}
 		b = append(b, []byte(line+"\n")...)
 	}
-	return string(b)
+	return untrustedBlock(string(b))
+}
+
+const (
+	untrustedBegin = "<<<BEGIN_UNTRUSTED_DATA>>>"
+	untrustedEnd   = "<<<END_UNTRUSTED_DATA>>>"
+)
+
+func untrustedBlock(s string) string {
+	s = strings.ReplaceAll(s, untrustedBegin, "")
+	s = strings.ReplaceAll(s, untrustedEnd, "")
+	return untrustedBegin + "\n" + s + "\n" + untrustedEnd
 }

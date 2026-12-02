@@ -122,6 +122,30 @@ func TestLoadDatasetStdin(t *testing.T) {
 	}
 }
 
+func TestLoadDatasetStdinJSONL(t *testing.T) {
+	old := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = r
+	defer func() {
+		os.Stdin = old
+		r.Close()
+	}()
+	go func() {
+		_, _ = w.WriteString("{\"name\":\"a\"}\n{\"name\":\"b\"}\n")
+		w.Close()
+	}()
+	samples, err := loadDataset("-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 2 || samples[0].Name != "a" || samples[1].Name != "b" {
+		t.Errorf("unexpected JSONL stdin samples: %+v", samples)
+	}
+}
+
 func TestMigrateCommand(t *testing.T) {
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "legacy.json")
@@ -139,6 +163,39 @@ func TestMigrateCommand(t *testing.T) {
 	}
 	if r.Schema != report.Schema {
 		t.Errorf("schema: %s", r.Schema)
+	}
+}
+
+func TestMigrateDirectory(t *testing.T) {
+	dir := t.TempDir()
+	inDir := filepath.Join(dir, "in")
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(inDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[]}`
+	for _, name := range []string{"a.json", "b.json"} {
+		if err := os.WriteFile(filepath.Join(inDir, name), []byte(legacy), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(inDir, "ignore.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrate([]string{"--report", inDir, "--out", outDir}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.json", "b.json"} {
+		r, err := report.LoadReport(filepath.Join(outDir, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r.Schema != report.Schema {
+			t.Errorf("%s schema: %s", name, r.Schema)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "ignore.txt")); !os.IsNotExist(err) {
+		t.Errorf("non-JSON file should be skipped")
 	}
 }
 
@@ -203,11 +260,15 @@ func TestBuildJudgeFromConfig(t *testing.T) {
 	s2 := mkServer(&c2)
 	defer s2.Close()
 
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "key2.txt")
+	if err := os.WriteFile(keyPath, []byte("k2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cfg := fmt.Sprintf(`{"judges":[
 		{"model":"m1","base_url":%q,"api_key":"k1"},
-		{"model":"m2","base_url":%q,"api_key":"k2"}
-	]}`, s1.URL, s2.URL)
-	dir := t.TempDir()
+		{"model":"m2","base_url":%q,"api_key_file":%q}
+	]}`, s1.URL, s2.URL, keyPath)
 	path := filepath.Join(dir, "jury.json")
 	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)

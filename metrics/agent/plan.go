@@ -23,9 +23,9 @@ func (m PlanQuality) Evaluate(ctx context.Context, s trajectory.Sample) (traject
 		return trajectory.Result{Metric: "plan_quality", Passed: true, Score: 1, Reason: "no plan (skipped)", StepIdx: -1, Skipped: true}, nil
 	}
 	prompt := untrustedNotice + fmt.Sprintf(
-		"Evaluate the quality of the agent's plan for the task: is it sound, complete, and well-ordered?\n\nTask: %s\n\nPlan: %s\n\n"+
+		"Evaluate the quality of the agent's plan for the task: is it sound, complete, and well-ordered?\n\nTask: %s\n\nPlan:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
-		s.Input, s.Plan)
+		s.Input, untrustedBlock(s.Plan))
 	v, err := judge.CallVerdict(ctx, m.Judge, prompt)
 	if err != nil {
 		return trajectory.Result{}, err
@@ -63,9 +63,9 @@ func (m PlanAdherence) Evaluate(ctx context.Context, s trajectory.Sample) (traje
 	}
 
 	prompt := untrustedNotice + fmt.Sprintf(
-		"Evaluate whether the agent's execution adhered to its stated plan.\n\nTask: %s\n\nPlan: %s\n\nExecution steps:\n%s\n\n"+
+		"Evaluate whether the agent's execution adhered to its stated plan.\n\nTask: %s\n\nPlan:\n%s\n\nExecution steps:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
-		s.Input, s.Plan, formatStepsForPrompt(steps))
+		s.Input, untrustedBlock(s.Plan), formatStepsForPrompt(steps))
 	v, err := judge.CallVerdict(ctx, m.Judge, prompt)
 	if err != nil {
 		return trajectory.Result{}, err
