@@ -20,10 +20,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -407,6 +409,118 @@ type juryConfig struct {
 	Judges []juryJudgeSpec `json:"judges"`
 }
 
+// parseJuryConfig accepts JSON or the small YAML shape used by jury configs.
+func parseJuryConfig(data []byte) (juryConfig, error) {
+	trimmed := strings.TrimSpace(string(data))
+	if strings.HasPrefix(trimmed, "{") {
+		var cfg juryConfig
+		if err := json.Unmarshal([]byte(trimmed), &cfg); err != nil {
+			return juryConfig{}, err
+		}
+		return cfg, nil
+	}
+	return parseJuryYAML(trimmed)
+}
+
+func parseJuryYAML(s string) (juryConfig, error) {
+	var cfg juryConfig
+	inJudges := false
+	var cur *juryJudgeSpec
+
+	for lineNo, raw := range strings.Split(s, "\n") {
+		line := strings.TrimRight(raw, " \t")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if trimmed == "---" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+
+		if indent == 0 {
+			idx := strings.Index(trimmed, ":")
+			if idx < 0 {
+				return juryConfig{}, fmt.Errorf("line %d: expected key: value", lineNo+1)
+			}
+			key := strings.TrimSpace(trimmed[:idx])
+			val := strings.TrimSpace(trimmed[idx+1:])
+			switch key {
+			case "judges":
+				if val != "" && val != "[]" {
+					return juryConfig{}, fmt.Errorf("line %d: judges must be a block list", lineNo+1)
+				}
+				inJudges = true
+			default:
+				return juryConfig{}, fmt.Errorf("line %d: unknown key %q", lineNo+1, key)
+			}
+			continue
+		}
+
+		if !inJudges {
+			return juryConfig{}, fmt.Errorf("line %d: unexpected indented line", lineNo+1)
+		}
+		if strings.HasPrefix(trimmed, "-") {
+			cfg.Judges = append(cfg.Judges, juryJudgeSpec{})
+			cur = &cfg.Judges[len(cfg.Judges)-1]
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
+			if trimmed == "" {
+				continue
+			}
+		}
+		if cur == nil {
+			return juryConfig{}, fmt.Errorf("line %d: judge fields must follow '-'", lineNo+1)
+		}
+		idx := strings.Index(trimmed, ":")
+		if idx < 0 {
+			return juryConfig{}, fmt.Errorf("line %d: expected field: value", lineNo+1)
+		}
+		key := strings.TrimSpace(trimmed[:idx])
+		val := unquoteYAML(strings.TrimSpace(trimmed[idx+1:]))
+		if err := applyJudgeField(cur, key, val); err != nil {
+			return juryConfig{}, fmt.Errorf("line %d: %w", lineNo+1, err)
+		}
+	}
+	return cfg, nil
+}
+
+func unquoteYAML(s string) string {
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+func applyJudgeField(spec *juryJudgeSpec, key, val string) error {
+	switch key {
+	case "model":
+		spec.Model = val
+	case "base_url":
+		spec.BaseURL = val
+	case "api_key":
+		spec.APIKey = val
+	case "api_key_env":
+		spec.APIKeyEnv = val
+	case "api_key_file":
+		spec.APIKeyFile = val
+	case "input_price_per_mtok":
+		f, err := strconv.ParseFloat(val, 64)
+		if err != nil {
+			return fmt.Errorf("input_price_per_mtok: %v", err)
+		}
+		spec.InputPricePerMTok = f
+	case "output_price_per_mtok":
+		f, err := strconv.ParseFloat(val, 64)
+		if err != nil {
+			return fmt.Errorf("output_price_per_mtok: %v", err)
+		}
+		spec.OutputPricePerMTok = f
+	default:
+		return fmt.Errorf("unknown judge field %q", key)
+	}
+	return nil
+}
+
 // buildJudgeFromConfig builds a jury from a JSON config with per-judge
 // endpoint/key settings.
 func buildJudgeFromConfig(path, cacheDir string, rps float64, meter *judge.Meter) (judge.JudgeFunc, error) {
@@ -414,8 +528,8 @@ func buildJudgeFromConfig(path, cacheDir string, rps float64, meter *judge.Meter
 	if err != nil {
 		return nil, fmt.Errorf("read jury config: %w", err)
 	}
-	var cfg juryConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	cfg, err := parseJuryConfig(data)
+	if err != nil {
 		return nil, fmt.Errorf("parse jury config: %w", err)
 	}
 	if len(cfg.Judges) == 0 {
@@ -770,6 +884,7 @@ func runMigrate(args []string) error {
 	reportPath := fs.String("report", "", "report JSON file, or a directory of .json reports")
 	out := fs.String("out", "", "output file, or output directory when --report is a directory")
 	format := fs.String("format", "json", "output format: json | markdown")
+	recursive := fs.Bool("recursive", false, "recurse into subdirectories when --report is a directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -793,28 +908,52 @@ func runMigrate(args []string) error {
 		if err := os.MkdirAll(*out, 0o755); err != nil {
 			return err
 		}
-		entries, err := os.ReadDir(*reportPath)
-		if err != nil {
-			return err
-		}
 		migrated, failed := 0, 0
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
-				continue
+		if *recursive {
+			err := filepath.WalkDir(*reportPath, func(path string, d iofs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
+					return nil
+				}
+				rel, err := filepath.Rel(*reportPath, path)
+				if err != nil {
+					return err
+				}
+				outPath := filepath.Join(*out, migrateOutputName(rel, *format))
+				if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+					return err
+				}
+				if err := migrateReportFile(path, outPath, *format); err != nil {
+					failed++
+					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", path, err)
+					return nil
+				}
+				migrated++
+				return nil
+			})
+			if err != nil {
+				return err
 			}
-			inPath := filepath.Join(*reportPath, entry.Name())
-			name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-			ext := ".json"
-			if *format == "markdown" || *format == "md" {
-				ext = ".md"
+		} else {
+			entries, err := os.ReadDir(*reportPath)
+			if err != nil {
+				return err
 			}
-			outPath := filepath.Join(*out, name+ext)
-			if err := migrateReportFile(inPath, outPath, *format); err != nil {
-				failed++
-				fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", inPath, err)
-				continue
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+					continue
+				}
+				inPath := filepath.Join(*reportPath, entry.Name())
+				outPath := filepath.Join(*out, migrateOutputName(entry.Name(), *format))
+				if err := migrateReportFile(inPath, outPath, *format); err != nil {
+					failed++
+					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", inPath, err)
+					continue
+				}
+				migrated++
 			}
-			migrated++
 		}
 		if failed > 0 {
 			return fmt.Errorf("migrate: %d file(s) failed", failed)
@@ -823,6 +962,14 @@ func runMigrate(args []string) error {
 		return nil
 	}
 	return migrateReportFile(*reportPath, *out, *format)
+}
+
+func migrateOutputName(name, format string) string {
+	ext := ".json"
+	if format == "markdown" || format == "md" {
+		ext = ".md"
+	}
+	return strings.TrimSuffix(name, filepath.Ext(name)) + ext
 }
 
 func migrateReportFile(inPath, outPath, format string) error {

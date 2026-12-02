@@ -95,7 +95,7 @@ export LLM_MODEL=deepseek-chat
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
   --jury-models deepseek-chat,qwen-plus --parallel 4 --rps 10
 
-# judge ごとのエンドポイント/キー設定(jury.json)
+# judge ごとのエンドポイント/キー設定(jury.json または jury.yaml)
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
   --jury-config jury.json --parallel 4 --rps 10
 ```
@@ -112,12 +112,15 @@ export LLM_MODEL=deepseek-chat
 ```
 
 `api_key_env` はキーをファイルに書かずに済みます。`api_key_file` も利用可能です。
+同じ `judges` 形式を YAML でも指定できます。
 
 ```bash
 # 旧/unversioned レポートを proctor-report/v1 に移行
 ./proctor migrate --report old.json --out v1.json
 # ディレクトリ一括移行
 ./proctor migrate --report old-reports/ --out migrated/
+# 再帰
+./proctor migrate --report old-reports/ --out migrated/ --recursive
 
 # 可視化(公開アドレスに bind する場合は --auth user:pass を追加)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
@@ -128,6 +131,7 @@ export LLM_MODEL=deepseek-chat
 # V1/V2 diff パネル付きで可視化
 ./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
 # API フィルタ: /api/diff?change=regressed,removed
+# 根本原因フィルタ: /api/diff?root_cause=wrong_tool&root_cause_changed=1
 
 # バージョン比較 + CI ゲート
 ./proctor diff --base v1.json --current v2.json

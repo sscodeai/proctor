@@ -119,31 +119,42 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("load current report: %v", err), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, filterDiffSummary(report.SummarizeDiff(report.Diff(base, current)), r.URL.Query().Get("change")))
+	writeJSON(w, filterDiffSummary(
+		report.SummarizeDiff(report.Diff(base, current)),
+		r.URL.Query().Get("change"),
+		r.URL.Query().Get("root_cause"),
+		r.URL.Query().Get("root_cause_changed"),
+	))
 }
 
-// filterDiffSummary keeps only the requested change kinds. Comma-separated
-// values are accepted, e.g. ?change=regressed,removed.
-func filterDiffSummary(s report.DiffSummary, raw string) report.DiffSummary {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return s
-	}
+// filterDiffSummary keeps only the requested change kinds / root causes.
+// Comma-separated change values are accepted, e.g. ?change=regressed,removed.
+func filterDiffSummary(s report.DiffSummary, rawChange, rawRootCause, rawRCChanged string) report.DiffSummary {
 	wanted := map[string]bool{}
-	for _, v := range strings.Split(raw, ",") {
+	for _, v := range strings.Split(rawChange, ",") {
 		v = strings.TrimSpace(v)
 		if v != "" {
 			wanted[v] = true
 		}
 	}
-	if len(wanted) == 0 {
+	rootCause := strings.TrimSpace(rawRootCause)
+	onlyRCChanged := rawRCChanged == "1" || strings.EqualFold(rawRCChanged, "true")
+	if len(wanted) == 0 && rootCause == "" && !onlyRCChanged {
 		return s
 	}
+
 	var items []report.DiffItem
 	for _, it := range s.Items {
-		if wanted[it.Change] {
-			items = append(items, it)
+		if len(wanted) > 0 && !wanted[it.Change] {
+			continue
 		}
+		if rootCause != "" && it.ToRootCause != rootCause && it.FromRootCause != rootCause {
+			continue
+		}
+		if onlyRCChanged && !it.RootCauseChanged {
+			continue
+		}
+		items = append(items, it)
 	}
 	return report.SummarizeDiff(items)
 }

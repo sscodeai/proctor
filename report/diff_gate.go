@@ -13,6 +13,8 @@ type DiffItem struct {
 	From             string `json:"from"` // "PASS" | "FAIL"
 	To               string `json:"to"`
 	Change           string `json:"change"` // regressed | fixed | unchanged | added | removed
+	FromRootCause    string `json:"from_root_cause,omitempty"`
+	ToRootCause      string `json:"to_root_cause,omitempty"`
 	RootCauseChanged bool   `json:"root_cause_changed,omitempty"`
 }
 
@@ -88,11 +90,18 @@ func Diff(v1, v2 *Report) []DiffItem {
 					change = "regressed"
 				}
 			}
-			rcChanged := s1.Attribution != nil && s2.Attribution != nil &&
-				s1.Attribution.RootCause.Category != s2.Attribution.RootCause.Category
+			fromRC, toRC := "", ""
+			if s1.Attribution != nil {
+				fromRC = string(s1.Attribution.RootCause.Category)
+			}
+			if s2.Attribution != nil {
+				toRC = string(s2.Attribution.RootCause.Category)
+			}
+			rcChanged := fromRC != "" && toRC != "" && fromRC != toRC
 			out = append(out, DiffItem{
 				Sample: name, From: status(s1.Passed), To: status(s2.Passed),
-				Change: change, RootCauseChanged: rcChanged,
+				Change: change, FromRootCause: fromRC, ToRootCause: toRC,
+				RootCauseChanged: rcChanged,
 			})
 		}
 	}

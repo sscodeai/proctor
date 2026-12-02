@@ -62,6 +62,10 @@ func TestDiffRootCauseChange(t *testing.T) {
 	if len(items) != 1 || !items[0].RootCauseChanged {
 		t.Errorf("expected root cause change, got %+v", items)
 	}
+	if items[0].FromRootCause != string(attribution.CauseWrongTool) ||
+		items[0].ToRootCause != string(attribution.CauseMissingStep) {
+		t.Errorf("root cause fields: %+v", items[0])
+	}
 }
 
 func TestLoadReportRejectsUnknownSchema(t *testing.T) {

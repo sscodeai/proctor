@@ -122,11 +122,11 @@ func TestHandlerDiffEndpoint(t *testing.T) {
 	basePath := filepath.Join(dir, "base.json")
 	currentPath := filepath.Join(dir, "current.json")
 	base := `{"schema":"proctor-report/v1","samples":[
-		{"sample":"regressed","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]},
+		{"sample":"regressed","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}],"attribution":{"root_cause":{"category":"plan_deviation","confidence":1}}},
 		{"sample":"fixed","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.2,"step_idx":-1}]}
 	],"summary":[],"failed":false}`
 	current := `{"schema":"proctor-report/v1","samples":[
-		{"sample":"regressed","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}]},
+		{"sample":"regressed","passed":false,"results":[{"metric":"tool_correctness","passed":false,"score":0.3,"step_idx":-1}],"attribution":{"root_cause":{"category":"wrong_tool","confidence":1}}},
 		{"sample":"fixed","passed":true,"results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}
 	],"summary":[],"failed":true}`
 	if err := os.WriteFile(basePath, []byte(base), 0o644); err != nil {
@@ -159,6 +159,21 @@ func TestHandlerDiffEndpoint(t *testing.T) {
 	}
 	if !strings.Contains(filtered, `"fixed": 0`) {
 		t.Errorf("filtered diff counts not recomputed: %s", filtered)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff?root_cause=wrong_tool", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("root-cause diff: got %d", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `"sample": "regressed"`) || strings.Contains(body, `"sample": "fixed"`) {
+		t.Errorf("root-cause filter returned wrong samples: %s", body)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff?root_cause_changed=1", nil))
+	if body := rec.Body.String(); !strings.Contains(body, `"root_cause_changed": true`) {
+		t.Errorf("root-cause-changed filter missing item: %s", body)
 	}
 
 	// Without a base report the endpoint is explicitly unavailable.

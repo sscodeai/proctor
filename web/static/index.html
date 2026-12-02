@@ -131,13 +131,16 @@ function renderDiff(filter) {
   const el = document.getElementById('diff');
   if (!diffData) return;
   const all = diffData.items || [];
-  const items = filter && filter !== 'all'
-    ? all.filter(it => it.change === filter)
-    : all;
+  let items = all;
+  if (filter === 'rc_changed') {
+    items = all.filter(it => it.root_cause_changed);
+  } else if (filter && filter !== 'all') {
+    items = all.filter(it => it.change === filter);
+  }
   const count = kind => items.filter(it => it.change === kind).length;
   const addedFailed = items.filter(it => it.change === 'added' && it.to === 'FAIL').length;
   const opts = [['all', 'all'], ['regressed', 'regressed'], ['fixed', 'fixed'],
-    ['removed', 'removed'], ['added', 'added']];
+    ['removed', 'removed'], ['added', 'added'], ['rc_changed', 'root cause changed']];
   let html = '<div class="sample"><div class="sample-header"><h2>Diff vs base</h2>' +
     '<select id="diff-filter" onchange="renderDiff(this.value)">' +
     opts.map(([v, label]) => '<option value="' + v + '"' + (filter === v ? ' selected' : '') + '>' + label + '</option>').join('') +
@@ -153,16 +156,20 @@ function renderDiff(filter) {
     el.innerHTML = html;
     return;
   }
-  html += '<table class="samples-table"><tr><th>Sample</th><th>From</th><th>To</th><th>Change</th><th>Root cause changed</th></tr>';
+  html += '<table class="samples-table"><tr><th>Sample</th><th>From</th><th>To</th><th>Change</th><th>Root cause</th><th>RC changed</th></tr>';
   for (const it of items) {
     const bad = it.change === 'regressed' || it.change === 'removed' ||
       (it.change === 'added' && it.to === 'FAIL');
     const good = it.change === 'fixed';
     const cls = bad ? 'fail' : (good ? 'pass' : '');
+    const rc = it.from_root_cause || it.to_root_cause
+      ? esc(it.from_root_cause || '-') + ' → ' + esc(it.to_root_cause || '-')
+      : '-';
     html += '<tr><td>' + esc(it.sample) + '</td>' +
       '<td>' + esc(it.from) + '</td>' +
       '<td class="' + cls + '">' + esc(it.to) + '</td>' +
       '<td class="' + cls + '">' + esc(it.change) + '</td>' +
+      '<td>' + rc + '</td>' +
       '<td>' + (it.root_cause_changed ? 'yes' : 'no') + '</td></tr>';
   }
   html += '</table></div>';

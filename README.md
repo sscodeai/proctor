@@ -95,7 +95,7 @@ export LLM_MODEL=deepseek-chat
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
   --jury-models deepseek-chat,qwen-plus --parallel 4 --rps 10
 
-# Per-judge endpoint/key config (jury.json)
+# Per-judge endpoint/key config (jury.json or jury.yaml)
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
   --jury-config jury.json --parallel 4 --rps 10
 ```
@@ -112,12 +112,15 @@ export LLM_MODEL=deepseek-chat
 ```
 
 `api_key_env` keeps keys out of the file; `api_key_file` is also supported.
+The same `judges` shape is accepted as YAML.
 
 ```bash
 # Migrate a legacy/unversioned report to proctor-report/v1
 ./proctor migrate --report old.json --out v1.json
 # Batch migrate a directory
 ./proctor migrate --report old-reports/ --out migrated/
+# Recursive
+./proctor migrate --report old-reports/ --out migrated/ --recursive
 
 # Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
@@ -128,6 +131,7 @@ export LLM_MODEL=deepseek-chat
 # Visualize with the V1/V2 diff panel
 ./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
 # API filter: /api/diff?change=regressed,removed
+# Root cause filters: /api/diff?root_cause=wrong_tool&root_cause_changed=1
 
 # Version compare + CI gate
 ./proctor diff --base v1.json --current v2.json

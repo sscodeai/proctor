@@ -199,6 +199,31 @@ func TestMigrateDirectory(t *testing.T) {
 	}
 }
 
+func TestMigrateDirectoryRecursive(t *testing.T) {
+	dir := t.TempDir()
+	inDir := filepath.Join(dir, "in")
+	outDir := filepath.Join(dir, "out")
+	nested := filepath.Join(inDir, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[]}`
+	if err := os.WriteFile(filepath.Join(inDir, "a.json"), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "b.json"), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrate([]string{"--report", inDir, "--out", outDir, "--recursive"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"a.json", filepath.Join("nested", "b.json")} {
+		if _, err := report.LoadReport(filepath.Join(outDir, rel)); err != nil {
+			t.Errorf("%s: %v", rel, err)
+		}
+	}
+}
+
 func TestNormalizeModels(t *testing.T) {
 	got := normalizeModels([]string{"a,b", " b ", "c,", ""})
 	want := []string{"a", "b", "c"}
@@ -244,6 +269,37 @@ func TestBuildJudgeJury(t *testing.T) {
 	}
 	if !seenModels["m1"] || !seenModels["m2"] {
 		t.Errorf("expected both models, got %v", seenModels)
+	}
+}
+
+func TestParseJuryConfigYAML(t *testing.T) {
+	yaml := `judges:
+  - model: m1
+    base_url: http://a
+    api_key_env: K1
+    input_price_per_mtok: 0.5
+  - model: m2
+    base_url: "http://b"
+    api_key_file: /tmp/key
+`
+	cfg, err := parseJuryConfig([]byte(yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Judges) != 2 {
+		t.Fatalf("judges: %+v", cfg.Judges)
+	}
+	if cfg.Judges[0].Model != "m1" || cfg.Judges[0].InputPricePerMTok != 0.5 {
+		t.Errorf("first judge: %+v", cfg.Judges[0])
+	}
+	if cfg.Judges[1].BaseURL != "http://b" || cfg.Judges[1].APIKeyFile != "/tmp/key" {
+		t.Errorf("second judge: %+v", cfg.Judges[1])
+	}
+}
+
+func TestParseJuryConfigYAMLRejectsUnknownField(t *testing.T) {
+	if _, err := parseJuryConfig([]byte("judges:\n  - model: m\n    nope: x\n")); err == nil {
+		t.Fatal("expected unknown field error")
 	}
 }
 
