@@ -76,6 +76,9 @@ func TestToolCorrectnessNoExpected(t *testing.T) {
 	if !r.Passed {
 		t.Errorf("expected skip-pass, got %+v", r)
 	}
+	if r.StepIdx != -1 || !r.Skipped {
+		t.Errorf("expected skipped result with no step, got %+v", r)
+	}
 }
 
 func TestToolCorrectnessOrderIndependent(t *testing.T) {

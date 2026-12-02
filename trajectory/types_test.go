@@ -44,3 +44,15 @@ func TestAllToolCallsPrefersSteps(t *testing.T) {
 		t.Errorf("expected steps to win, got %+v", got)
 	}
 }
+
+func TestAllToolCallsFallsBackToTurnsWithPartialSteps(t *testing.T) {
+	s := Sample{
+		Steps: []Step{{Index: 0, Kind: StepReasoning, Text: "thinking"}},
+		Turns: []Turn{
+			{Role: "assistant", ToolCalls: []ToolCall{{Name: "get_user"}}},
+		},
+	}
+	if got := s.AllToolCalls(); len(got) != 1 || got[0].Name != "get_user" {
+		t.Errorf("expected turns fallback, got %+v", got)
+	}
+}

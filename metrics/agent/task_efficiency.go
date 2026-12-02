@@ -19,7 +19,7 @@ func (m TaskCompletion) Name() string { return "task_completion" }
 
 func (m TaskCompletion) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.Result, error) {
 	if s.Input == "" {
-		return trajectory.Result{Metric: "task_completion", Passed: true, Score: 1, Reason: "no task (skipped)", Skipped: true}, nil
+		return trajectory.Result{Metric: "task_completion", Passed: true, Score: 1, Reason: "no task (skipped)", StepIdx: -1, Skipped: true}, nil
 	}
 	prompt := untrustedNotice + fmt.Sprintf(
 		"Evaluate whether the agent completed the user's task.\n\nTask: %s\n\nTrajectory:\n%s\n\n"+

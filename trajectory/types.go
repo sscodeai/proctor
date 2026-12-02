@@ -122,7 +122,13 @@ func (s Sample) AllToolCalls() []ToolCall {
 	if len(s.ToolCalls) > 0 {
 		return s.ToolCalls
 	}
-	return nil
+	// Mixed inputs may carry partial Steps plus a separate Turns view; fall
+	// back to Turns when Steps had no tool calls.
+	var calls []ToolCall
+	for _, t := range s.Turns {
+		calls = append(calls, t.ToolCalls...)
+	}
+	return calls
 }
 
 func toolCallsFromSteps(steps []Step) []ToolCall {

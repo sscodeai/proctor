@@ -281,6 +281,14 @@ func runServe(args []string) error {
 	if *reportPath == "" {
 		return fmt.Errorf("--report is required")
 	}
+	if _, err := report.LoadReport(*reportPath); err != nil {
+		return fmt.Errorf("load report: %w", err)
+	}
+	if *baseReport != "" {
+		if _, err := report.LoadReport(*baseReport); err != nil {
+			return fmt.Errorf("load base report: %w", err)
+		}
+	}
 	if *auth != "" && !strings.Contains(*auth, ":") {
 		return fmt.Errorf("--auth must be user:password")
 	}

@@ -29,7 +29,7 @@ func (m ArgumentCorrectness) Evaluate(ctx context.Context, s trajectory.Sample) 
 	if len(calls) == 0 {
 		return trajectory.Result{
 			Metric: "argument_correctness", Passed: true, Score: 1,
-			Reason: "no tool calls (skipped)", Skipped: true,
+			Reason: "no tool calls (skipped)", StepIdx: -1, Skipped: true,
 		}, nil
 	}
 

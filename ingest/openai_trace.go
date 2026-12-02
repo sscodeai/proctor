@@ -54,6 +54,11 @@ func (c *openAIContent) UnmarshalJSON(data []byte) error {
 		*c = openAIContent(s)
 		return nil
 	}
+	var texts []string
+	if err := json.Unmarshal(data, &texts); err == nil {
+		*c = openAIContent(strings.Join(texts, ""))
+		return nil
+	}
 	var parts []struct {
 		Type     string `json:"type"`
 		Text     string `json:"text"`

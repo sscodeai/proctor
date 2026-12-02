@@ -31,6 +31,7 @@ func (ToolCorrectness) Evaluate(_ context.Context, s trajectory.Sample) (traject
 			Passed:  true,
 			Score:   1,
 			Reason:  "no expected tools (skipped)",
+			StepIdx: -1,
 			Skipped: true,
 		}, nil
 	}

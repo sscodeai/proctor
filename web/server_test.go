@@ -48,7 +48,7 @@ func TestHandlerBasePathTrailingSlash(t *testing.T) {
 		want int
 	}{
 		{"/proctor/", http.StatusOK},
-		{"/proctor", http.StatusOK},
+		{"/proctor", http.StatusMovedPermanently},
 		{"/proctor/api/report", http.StatusOK},
 		{"/proctor/static/logo.png", http.StatusOK},
 	} {
@@ -57,6 +57,12 @@ func TestHandlerBasePathTrailingSlash(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("%s: got %d want %d", tc.path, rec.Code, tc.want)
 		}
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/proctor?x=1", nil))
+	if loc := rec.Header().Get("Location"); loc != "/proctor/?x=1" {
+		t.Errorf("redirect location: %q", loc)
 	}
 }
 

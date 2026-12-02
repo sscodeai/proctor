@@ -20,7 +20,7 @@ func (m PlanQuality) Name() string { return "plan_quality" }
 
 func (m PlanQuality) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.Result, error) {
 	if s.Plan == "" {
-		return trajectory.Result{Metric: "plan_quality", Passed: true, Score: 1, Reason: "no plan (skipped)", Skipped: true}, nil
+		return trajectory.Result{Metric: "plan_quality", Passed: true, Score: 1, Reason: "no plan (skipped)", StepIdx: -1, Skipped: true}, nil
 	}
 	prompt := untrustedNotice + fmt.Sprintf(
 		"Evaluate the quality of the agent's plan for the task: is it sound, complete, and well-ordered?\n\nTask: %s\n\nPlan: %s\n\n"+

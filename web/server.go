@@ -60,10 +60,18 @@ func (s *Server) handler() http.Handler {
 		staticHandler = http.StripPrefix(base, staticHandler)
 	}
 	mux.Handle(base+"static/", staticHandler)
-	mux.HandleFunc(base, s.handleIndex)
-	if base != "/" {
-		// Also accept the trailing-slash form (e.g. /proctor/) so a reverse
-		// proxy prefix doesn't 404 the index page.
+	if base == "/" {
+		mux.HandleFunc(base, s.handleIndex)
+	} else {
+		// Redirect the bare prefix to its slash form so relative asset/API
+		// URLs in index.html resolve under the prefix.
+		mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
+			target := base + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+		})
 		mux.HandleFunc(base+"/", s.handleIndex)
 	}
 	return mux

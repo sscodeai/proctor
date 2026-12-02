@@ -232,12 +232,18 @@ func (r Report) Markdown() string {
 	}
 	for _, m := range rows {
 		fmt.Fprintf(&b, "| %s | %d | %s | %s | %.2f | %.2f | %.2f | %.2f | %+.3f | %.0f%% | %.0f%% |\n",
-			m.Metric, m.N,
+			mdCell(m.Metric), m.N,
 			numeric(m.Pearson), numeric(m.Kappa),
 			m.Accuracy, m.Precision, m.Recall, m.F1, m.Bias,
 			m.JudgePassRate*100, m.HumanPassRate*100)
 	}
 	return b.String()
+}
+
+func mdCell(s string) string {
+	s = strings.ReplaceAll(s, "|", "\\|")
+	s = strings.ReplaceAll(s, "\n", "<br>")
+	return s
 }
 
 func numeric(f float64) string {
