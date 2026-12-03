@@ -885,6 +885,7 @@ func runMigrate(args []string) error {
 	out := fs.String("out", "", "output file, or output directory when --report is a directory")
 	format := fs.String("format", "json", "output format: json | markdown")
 	recursive := fs.Bool("recursive", false, "recurse into subdirectories when --report is a directory")
+	dryRun := fs.Bool("dry-run", false, "validate reports without writing output")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -905,8 +906,10 @@ func runMigrate(args []string) error {
 		if *out == "" || *out == "-" {
 			return fmt.Errorf("--out must be a directory when --report is a directory")
 		}
-		if err := os.MkdirAll(*out, 0o755); err != nil {
-			return err
+		if !*dryRun {
+			if err := os.MkdirAll(*out, 0o755); err != nil {
+				return err
+			}
 		}
 		migrated, failed := 0, 0
 		if *recursive {
@@ -922,10 +925,12 @@ func runMigrate(args []string) error {
 					return err
 				}
 				outPath := filepath.Join(*out, migrateOutputName(rel, *format))
-				if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-					return err
+				if !*dryRun {
+					if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+						return err
+					}
 				}
-				if err := migrateReportFile(path, outPath, *format); err != nil {
+				if err := migrateReportFile(path, outPath, *format, *dryRun); err != nil {
 					failed++
 					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", path, err)
 					return nil
@@ -947,7 +952,7 @@ func runMigrate(args []string) error {
 				}
 				inPath := filepath.Join(*reportPath, entry.Name())
 				outPath := filepath.Join(*out, migrateOutputName(entry.Name(), *format))
-				if err := migrateReportFile(inPath, outPath, *format); err != nil {
+				if err := migrateReportFile(inPath, outPath, *format, *dryRun); err != nil {
 					failed++
 					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", inPath, err)
 					continue
@@ -961,7 +966,7 @@ func runMigrate(args []string) error {
 		fmt.Fprintf(os.Stderr, "migrate: %d report(s) -> %s\n", migrated, *out)
 		return nil
 	}
-	return migrateReportFile(*reportPath, *out, *format)
+	return migrateReportFile(*reportPath, *out, *format, *dryRun)
 }
 
 func migrateOutputName(name, format string) string {
@@ -972,10 +977,14 @@ func migrateOutputName(name, format string) string {
 	return strings.TrimSuffix(name, filepath.Ext(name)) + ext
 }
 
-func migrateReportFile(inPath, outPath, format string) error {
+func migrateReportFile(inPath, outPath, format string, dryRun bool) error {
 	r, err := report.LoadReport(inPath)
 	if err != nil {
 		return fmt.Errorf("load report: %w", err)
+	}
+	if dryRun {
+		fmt.Fprintf(os.Stderr, "migrate: %s (dry-run, schema %s)\n", inPath, report.Schema)
+		return nil
 	}
 	var w *os.File = os.Stdout
 	if outPath != "" && outPath != "-" {

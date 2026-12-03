@@ -5,11 +5,14 @@
 package web
 
 import (
+	"compress/gzip"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/sscodeai/proctor/report"
@@ -97,7 +100,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("load report: %v", err), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, rep)
+	writeJSONWithETag(w, r, rep, fileETag(s.ReportPath))
 }
 
 func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
@@ -119,17 +122,19 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("load current report: %v", err), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, filterDiffSummary(
+	summary := filterDiffSummary(
 		report.SummarizeDiff(report.Diff(base, current)),
 		r.URL.Query().Get("change"),
 		r.URL.Query().Get("root_cause"),
 		r.URL.Query().Get("root_cause_changed"),
-	))
+		r.URL.Query().Get("sample"),
+	)
+	writeJSONWithETag(w, r, summary, diffETag(s.BaseReportPath, s.ReportPath, r.URL.RawQuery))
 }
 
 // filterDiffSummary keeps only the requested change kinds / root causes.
 // Comma-separated change values are accepted, e.g. ?change=regressed,removed.
-func filterDiffSummary(s report.DiffSummary, rawChange, rawRootCause, rawRCChanged string) report.DiffSummary {
+func filterDiffSummary(s report.DiffSummary, rawChange, rawRootCause, rawRCChanged, rawSample string) report.DiffSummary {
 	wanted := map[string]bool{}
 	for _, v := range strings.Split(rawChange, ",") {
 		v = strings.TrimSpace(v)
@@ -139,7 +144,8 @@ func filterDiffSummary(s report.DiffSummary, rawChange, rawRootCause, rawRCChang
 	}
 	rootCause := strings.TrimSpace(rawRootCause)
 	onlyRCChanged := rawRCChanged == "1" || strings.EqualFold(rawRCChanged, "true")
-	if len(wanted) == 0 && rootCause == "" && !onlyRCChanged {
+	sample := strings.ToLower(strings.TrimSpace(rawSample))
+	if len(wanted) == 0 && rootCause == "" && !onlyRCChanged && sample == "" {
 		return s
 	}
 
@@ -152,6 +158,9 @@ func filterDiffSummary(s report.DiffSummary, rawChange, rawRootCause, rawRCChang
 			continue
 		}
 		if onlyRCChanged && !it.RootCauseChanged {
+			continue
+		}
+		if sample != "" && !strings.Contains(strings.ToLower(it.Sample), sample) {
 			continue
 		}
 		items = append(items, it)
@@ -180,7 +189,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-		h.Set("Cache-Control", "no-store")
+		h.Set("Cache-Control", "private, no-cache")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -197,9 +206,49 @@ func methodGuard(next http.Handler) http.Handler {
 	})
 }
 
-func writeJSON(w http.ResponseWriter, v any) {
+func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any, etag string) {
+	if etag != "" {
+		w.Header().Set("ETag", etag)
+		if matchETag(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Add("Vary", "Accept-Encoding")
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		enc := json.NewEncoder(gz)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(v)
+		_ = gz.Close()
+		return
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
+}
+
+func matchETag(header, etag string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || part == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func fileETag(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf(`W/"%d-%d"`, info.Size(), info.ModTime().UnixNano())
+}
+
+func diffETag(basePath, currentPath, variant string) string {
+	sum := sha256.Sum256([]byte(fileETag(basePath) + "|" + fileETag(currentPath) + "|" + variant))
+	return fmt.Sprintf(`W/"%x"`, sum[:8])
 }

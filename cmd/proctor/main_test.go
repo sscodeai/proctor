@@ -199,6 +199,22 @@ func TestMigrateDirectory(t *testing.T) {
 	}
 }
 
+func TestMigrateDryRun(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy.json")
+	out := filepath.Join(dir, "out.json")
+	data := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[]}`
+	if err := os.WriteFile(legacy, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrate([]string{"--report", legacy, "--out", out, "--dry-run"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("dry-run must not write %s", out)
+	}
+}
+
 func TestMigrateDirectoryRecursive(t *testing.T) {
 	dir := t.TempDir()
 	inDir := filepath.Join(dir, "in")

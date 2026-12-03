@@ -1,6 +1,8 @@
 package web
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,6 +65,50 @@ func TestHandlerBasePathTrailingSlash(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/proctor?x=1", nil))
 	if loc := rec.Header().Get("Location"); loc != "/proctor/?x=1" {
 		t.Errorf("redirect location: %q", loc)
+	}
+}
+
+func TestHandlerGzipAndETag(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.json")
+	data := `{"schema":"proctor-report/v1","samples":[],"summary":[],"failed":false}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{ReportPath: path}).Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/report", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gzip request: %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip encoding, headers=%v", rec.Header())
+	}
+	gz, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"proctor-report/v1"`) {
+		t.Errorf("unexpected gzip body: %s", body)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/report", nil)
+	req.Header.Set("If-None-Match", etag)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified {
+		t.Errorf("expected 304, got %d", rec.Code)
 	}
 }
 
@@ -174,6 +220,12 @@ func TestHandlerDiffEndpoint(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff?root_cause_changed=1", nil))
 	if body := rec.Body.String(); !strings.Contains(body, `"root_cause_changed": true`) {
 		t.Errorf("root-cause-changed filter missing item: %s", body)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/diff?sample=regres", nil))
+	if body := rec.Body.String(); !strings.Contains(body, `"sample": "regressed"`) || strings.Contains(body, `"sample": "fixed"`) {
+		t.Errorf("sample filter returned wrong items: %s", body)
 	}
 
 	// Without a base report the endpoint is explicitly unavailable.

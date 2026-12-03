@@ -121,6 +121,8 @@ The same `judges` shape is accepted as YAML.
 ./proctor migrate --report old-reports/ --out migrated/
 # Recursive
 ./proctor migrate --report old-reports/ --out migrated/ --recursive
+# Validate without writing
+./proctor migrate --report old.json --out v1.json --dry-run
 
 # Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
@@ -132,6 +134,8 @@ The same `judges` shape is accepted as YAML.
 ./proctor serve --report v2.json --base-report v1.json --addr 127.0.0.1:8787
 # API filter: /api/diff?change=regressed,removed
 # Root cause filters: /api/diff?root_cause=wrong_tool&root_cause_changed=1
+# Sample filter: /api/diff?sample=order
+# Report API supports ETag and gzip responses
 
 # Version compare + CI gate
 ./proctor diff --base v1.json --current v2.json
