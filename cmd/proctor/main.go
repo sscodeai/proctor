@@ -104,6 +104,7 @@ func runAlign(args []string) error {
 	threshold := fs.Float64("threshold", 0.5, "judge pass threshold for binarization")
 	out := fs.String("out", "", "output file (default stdout)")
 	format := fs.String("format", "json", "output format: json | markdown")
+	strict := fs.Bool("strict", false, "validate samples and reject structural errors")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -116,10 +117,6 @@ func runAlign(args []string) error {
 		return fmt.Errorf("unknown format %q (json|markdown)", *format)
 	}
 
-	samples, err := loadDataset(*dataset)
-	if err != nil {
-		return fmt.Errorf("load dataset: %w", err)
-	}
 	rep, err := report.LoadReport(*reportPath)
 	if err != nil {
 		return fmt.Errorf("load report: %w", err)
@@ -139,14 +136,24 @@ func runAlign(args []string) error {
 	}
 
 	var pairs []align.Pair
-	for _, s := range samples {
+	seenNames := map[string]bool{}
+	addSample := func(s trajectory.Sample) error {
+		if *strict {
+			if err := ingest.ValidateSample(s); err != nil {
+				return err
+			}
+			if seenNames[s.Name] {
+				return fmt.Errorf("duplicate sample name %q", s.Name)
+			}
+			seenNames[s.Name] = true
+		}
 		name := s.Name
 		if name == "" {
-			continue
+			return nil
 		}
 		js, ok := judgeScores[name]
 		if !ok {
-			continue
+			return nil
 		}
 		for metric, human := range s.Labels {
 			judge, ok := js[metric]
@@ -158,6 +165,21 @@ func runAlign(args []string) error {
 				HumanScore: human, JudgeScore: judge,
 			})
 		}
+		return nil
+	}
+
+	if *dataset == "-" {
+		samples, err := loadDataset(*dataset)
+		if err != nil {
+			return fmt.Errorf("load dataset: %w", err)
+		}
+		for _, s := range samples {
+			if err := addSample(s); err != nil {
+				return fmt.Errorf("validate dataset: %w", err)
+			}
+		}
+	} else if err := ingest.StreamSamples(*dataset, addSample); err != nil {
+		return fmt.Errorf("load dataset: %w", err)
 	}
 	if len(pairs) == 0 {
 		return fmt.Errorf("no matching (sample, metric) pairs between dataset labels and report")
@@ -635,6 +657,7 @@ func runEval(args []string) error {
 	juryConfig := fs.String("jury-config", "", "JSON config with per-judge model/base_url/api_key/api_key_env (implies --judge)")
 	parallel := fs.Int("parallel", 4, "number of samples evaluated concurrently")
 	repeats := fs.Int("repeats", 1, "number of repeated evaluations per sample (judge stability)")
+	strict := fs.Bool("strict", false, "validate samples and reject structural errors")
 	cacheDir := fs.String("cache", "", "judge cache dir (reproducibility; default .cache/ when --judge)")
 	noCache := fs.Bool("no-cache", false, "disable the judge cache (overrides --cache/default)")
 	rps := fs.Float64("rps", 0, "rate limit judge calls per second (0 = unlimited)")
@@ -685,6 +708,11 @@ func runEval(args []string) error {
 			return fmt.Errorf("duplicate sample name %q at indices %d and %d", samples[i].Name, prev, i)
 		}
 		seenNames[samples[i].Name] = i
+	}
+	if *strict {
+		if err := ingest.ValidateSamples(samples); err != nil {
+			return fmt.Errorf("validate dataset: %w", err)
+		}
 	}
 
 	// Default cache dir when judge is on.
