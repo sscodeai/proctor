@@ -24,10 +24,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sscodeai/proctor/align"
@@ -367,10 +369,39 @@ func runServe(args []string) error {
 		scheme = "https"
 	}
 	fmt.Fprintf(os.Stderr, "proctor: visualization UI at %s://%s%s\n", scheme, *addr, *basePath)
+
+	httpSrv := newHTTPServer(*addr, srv.Handler())
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	go func() {
+		<-stop
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctx)
+	}()
+
 	if *tlsCert != "" {
-		return http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, srv.Handler())
+		err = httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey)
+	} else {
+		err = httpSrv.ListenAndServe()
 	}
-	return http.ListenAndServe(*addr, srv.Handler())
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 }
 
 func validateTLS(cert, key string) error {
