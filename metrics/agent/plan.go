@@ -26,7 +26,7 @@ func (m PlanQuality) Evaluate(ctx context.Context, s trajectory.Sample) (traject
 		"Evaluate the quality of the agent's plan for the task: is it sound, complete, and well-ordered?\n\nTask: %s\n\nPlan:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
 		s.Input, untrustedBlock(s.Plan))
-	v, err := judge.CallVerdict(ctx, m.Judge, prompt)
+	v, err := judge.CallVerdict(judge.WithSchema(ctx, judge.VerdictSchema), m.Judge, prompt)
 	if err != nil {
 		return trajectory.Result{}, err
 	}
@@ -66,7 +66,7 @@ func (m PlanAdherence) Evaluate(ctx context.Context, s trajectory.Sample) (traje
 		"Evaluate whether the agent's execution adhered to its stated plan.\n\nTask: %s\n\nPlan:\n%s\n\nExecution steps:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
 		s.Input, untrustedBlock(s.Plan), formatStepsForPrompt(steps))
-	v, err := judge.CallVerdict(ctx, m.Judge, prompt)
+	v, err := judge.CallVerdict(judge.WithSchema(ctx, judge.VerdictSchema), m.Judge, prompt)
 	if err != nil {
 		return trajectory.Result{}, err
 	}

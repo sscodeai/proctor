@@ -25,7 +25,7 @@ func (m TaskCompletion) Evaluate(ctx context.Context, s trajectory.Sample) (traj
 		"Evaluate whether the agent completed the user's task.\n\nTask: %s\n\nTrajectory:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
 		s.Input, formatStepsForPrompt(s.EffectiveSteps()))
-	v, err := judge.CallVerdict(ctx, m.Judge, prompt)
+	v, err := judge.CallVerdict(judge.WithSchema(ctx, judge.VerdictSchema), m.Judge, prompt)
 	if err != nil {
 		return trajectory.Result{}, err
 	}
@@ -55,7 +55,7 @@ func (m StepEfficiency) Evaluate(ctx context.Context, s trajectory.Sample) (traj
 		"Evaluate the step efficiency of this agent trajectory: did it use a minimal number of steps, or was there redundant/duplicate work?\n\nTask: %s\n\nTrajectory:\n%s\n\n"+
 			"Return JSON: {\"passed\": true|false, \"score\": <0..1>, \"reason\": \"<short>\"}",
 		s.Input, formatStepsForPrompt(s.EffectiveSteps()))
-	v, err := judge.CallVerdict(ctx, m.Judge, prompt)
+	v, err := judge.CallVerdict(judge.WithSchema(ctx, judge.VerdictSchema), m.Judge, prompt)
 	if err != nil {
 		return trajectory.Result{}, err
 	}

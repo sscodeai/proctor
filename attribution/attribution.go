@@ -140,7 +140,7 @@ func (a Analyzer) judgeFallback(ctx context.Context, s trajectory.Sample) (judge
 			"Return JSON: {\"step_index\": <int>, \"summary\": \"<short reason>\", \"confidence\": <0..1>, "+
 			"\"category\": \"wrong_tool|bad_arguments|plan_deviation|missing_step|redundant_loop|insufficient_info|unknown\"}",
 		s.Input, formatSteps(s.EffectiveSteps()))
-	resp, err := a.Judge(ctx, prompt)
+	resp, err := a.Judge(judge.WithSchema(ctx, judge.AttributionSchema), prompt)
 	if err != nil {
 		return judgeResult{}, err
 	}

@@ -155,6 +155,34 @@ func TestFromEnvRejectsBadStructuredJSON(t *testing.T) {
 	}
 }
 
+func TestChatUsesContextSchema(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ResponseFormat map[string]any `json:"response_format"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		got = req.ResponseFormat
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{\"passed\":true,\"score\":1,\"reason\":\"ok\"}"}}]}`))
+	}))
+	defer srv.Close()
+
+	c, err := New(Options{BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := judge.WithSchema(context.Background(), judge.VerdictSchema)
+	if _, err := c.Judge()(ctx, "p"); err != nil {
+		t.Fatal(err)
+	}
+	if got["type"] != "json_schema" {
+		t.Errorf("response_format: %+v", got)
+	}
+	if got["json_schema"] == nil {
+		t.Errorf("missing json_schema: %+v", got)
+	}
+}
+
 func TestCacheNamespaceIncludesModel(t *testing.T) {
 	a := &Client{opts: Options{BaseURL: "u", Model: "a"}}
 	b := &Client{opts: Options{BaseURL: "u", Model: "b"}}

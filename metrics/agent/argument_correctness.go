@@ -41,7 +41,7 @@ func (m ArgumentCorrectness) Evaluate(ctx context.Context, s trajectory.Sample) 
 			Reason    string `json:"reason"`
 		} `json:"verdicts"`
 	}
-	if err := judge.CallJSON(ctx, m.Judge, prompt, &resp); err != nil {
+	if err := judge.CallJSON(judge.WithSchema(ctx, judge.ArgumentVerdictsSchema), m.Judge, prompt, &resp); err != nil {
 		return trajectory.Result{}, err
 	}
 

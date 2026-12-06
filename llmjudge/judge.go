@@ -45,6 +45,8 @@ type Options struct {
 	ResponseFormat json.RawMessage
 	Tools          json.RawMessage
 	ToolChoice     json.RawMessage
+	// DisableSchemas ignores per-metric json_schema values from context.
+	DisableSchemas bool
 	// MaxRetries is the number of retries for 429/5xx/network errors.
 	MaxRetries int // default 3
 }
@@ -92,6 +94,7 @@ func FromEnvModel(model string) (*Client, error) {
 		ResponseFormat:     responseFormat,
 		Tools:              tools,
 		ToolChoice:         toolChoice,
+		DisableSchemas:     envBool("LLM_DISABLE_SCHEMAS"),
 	})
 }
 
@@ -150,8 +153,8 @@ func New(opts Options) (*Client, error) {
 
 // CacheNamespace scopes judge cache entries to this endpoint/model/config.
 func (c *Client) CacheNamespace() string {
-	return fmt.Sprintf("%s|%s|temp=%.4f|json=%t|rf=%s|tools=%s|tc=%s",
-		c.opts.BaseURL, c.opts.Model, c.opts.Temperature, c.opts.JSONMode,
+	return fmt.Sprintf("%s|%s|temp=%.4f|json=%t|no-schema=%t|rf=%s|tools=%s|tc=%s",
+		c.opts.BaseURL, c.opts.Model, c.opts.Temperature, c.opts.JSONMode, c.opts.DisableSchemas,
 		c.opts.ResponseFormat, c.opts.Tools, c.opts.ToolChoice)
 }
 
@@ -226,6 +229,11 @@ func (c *Client) chat(ctx context.Context, prompt string) (string, error) {
 // overwrite each other's accounting.
 func (c *Client) chatUsage(ctx context.Context, prompt string) (string, judge.Usage, error) {
 	responseFormat := c.opts.ResponseFormat
+	if len(responseFormat) == 0 && !c.opts.DisableSchemas {
+		if schema := judge.SchemaFromContext(ctx); len(schema) > 0 {
+			responseFormat = json.RawMessage(`{"type":"json_schema","json_schema":` + string(schema) + `}`)
+		}
+	}
 	if len(responseFormat) == 0 && c.opts.JSONMode {
 		responseFormat = json.RawMessage(`{"type":"json_object"}`)
 	}

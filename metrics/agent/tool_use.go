@@ -38,7 +38,7 @@ func (m ToolUse) Evaluate(ctx context.Context, s trajectory.Sample) (trajectory.
 			Reason string  `json:"reason"`
 		} `json:"argument_correctness"`
 	}
-	if err := judge.CallJSON(ctx, m.Judge, prompt, &resp); err != nil {
+	if err := judge.CallJSON(judge.WithSchema(ctx, judge.ToolUseSchema), m.Judge, prompt, &resp); err != nil {
 		return trajectory.Result{}, err
 	}
 
