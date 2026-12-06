@@ -65,7 +65,9 @@ Three questions every agent team needs answered — and most eval tools only ans
 ### Engineering loop
 - **Trajectory ingestion** — OpenAI chat format & LangGraph exports → Sample (record-then-evaluate, no runtime instrumentation)
 - **Reports** — JSON (`proctor-report/v1`, CI artifact) + Markdown; legacy unversioned / v0 reports are migrated on load
-- **V1 vs V2 diff** — regressed / fixed / added / removed + root-cause change detection
+- **V1 vs V2 diff** — regressed / fixed / added / removed + root-cause change detection and pass-rate significance
+- **Stability** — `--repeats` majority voting, pass rate, score standard deviation
+- **Dataset validation** — `--strict` structural checks + streaming JSONL
 - **CI gate** — `--config gate.yaml`, exit code 0/1
 - **Visualization UI** — zero-dependency web dashboard (embedded in the binary)
 - **Health / metrics** — `/healthz` and Prometheus `/metrics`
@@ -94,8 +96,13 @@ export LLM_MODEL=deepseek-chat
 # export LLM_RESPONSE_FORMAT='{"type":"json_object"}'
 # export LLM_TOOLS='[{"type":"function","function":{"name":"verdict"}}]'
 # export LLM_TOOL_CHOICE='"auto"'
+# export LLM_DISABLE_SCHEMAS=1   # for providers without json_schema support
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # concurrent, cached, rate-limited
+
+# Repeated judge runs + strict dataset validation
+./proctor eval --dataset examples/golden.json --format json --out report.json \
+  --judge --repeats 5 --strict
 
 # Multi-model jury (same endpoint/key, different models; majority vote)
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
@@ -135,6 +142,10 @@ The same `judges` shape is accepted as YAML.
 # Visualize (add --auth user:pass when binding a public address)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
 
+# Keep credentials out of argv
+./proctor serve --report report.json --auth-env PROCTOR_AUTH
+./proctor serve --report report.json --auth-file /run/secrets/proctor-auth
+
 # TLS
 ./proctor serve --report report.json --tls-cert cert.pem --tls-key key.pem
 
@@ -145,9 +156,11 @@ The same `judges` shape is accepted as YAML.
 # Sample filter: /api/diff?sample=order
 # Report API supports ETag and gzip responses
 # Health / Prometheus: /healthz, /metrics
+# Deep health (loads report): /healthz?deep=1
 
 # Version compare + CI gate
 ./proctor diff --base v1.json --current v2.json
+./proctor diff --base v1.json --current v2.json --significant-only
 ./proctor gate --current v2.json --config gate.yaml
 
 # Judge-human alignment (needs human labels in the dataset)

@@ -65,7 +65,9 @@
 ### エンジニアリングループ
 - **軌跡の取り込み** — OpenAI chat 形式 & LangGraph エクスポート → Sample(記録してから評価、実行時計装なし)
 - **レポート** — JSON(`proctor-report/v1`、CI アーティファクト) + Markdown。旧 unversioned / v0 レポートは読み込み時に移行
-- **V1 vs V2 diff** — 悪化 / 改善 / 追加 / 削除 + 根本原因の変化検出
+- **V1 vs V2 diff** — 悪化 / 改善 / 追加 / 削除 + 根本原因の変化検出と通過率の有意差
+- **安定性** — `--repeats` 多数決、通過率、スコア標準偏差
+- **データセット検証** — `--strict` 構造チェック + JSONL ストリーミング
 - **CI ゲート** — `--config gate.yaml`、終了コード 0/1
 - **可視化 UI** — 依存ゼロの Web ダッシュボード(バイナリに内蔵)
 - **ヘルス / メトリクス** — `/healthz` と Prometheus `/metrics`
@@ -94,8 +96,13 @@ export LLM_MODEL=deepseek-chat
 # export LLM_RESPONSE_FORMAT='{"type":"json_object"}'
 # export LLM_TOOLS='[{"type":"function","function":{"name":"verdict"}}]'
 # export LLM_TOOL_CHOICE='"auto"'
+# export LLM_DISABLE_SCHEMAS=1   # json_schema 非対応プロバイダ向け
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # 並列・キャッシュ・レート制限
+
+# 繰り返し評価 + 厳格なデータセット検証
+./proctor eval --dataset examples/golden.json --format json --out report.json \
+  --judge --repeats 5 --strict
 
 # マルチモデル jury(同じエンドポイント/キーで複数モデル、多数決)
 ./proctor eval --dataset examples/golden.json --format json --out report.json \
@@ -135,6 +142,10 @@ export LLM_MODEL=deepseek-chat
 # 可視化(公開アドレスに bind する場合は --auth user:pass を追加)
 ./proctor serve --report report.json --addr 127.0.0.1:8787
 
+# argv に認証情報を残さない
+./proctor serve --report report.json --auth-env PROCTOR_AUTH
+./proctor serve --report report.json --auth-file /run/secrets/proctor-auth
+
 # TLS
 ./proctor serve --report report.json --tls-cert cert.pem --tls-key key.pem
 
@@ -145,9 +156,11 @@ export LLM_MODEL=deepseek-chat
 # サンプルフィルタ: /api/diff?sample=order
 # レポート API は ETag と gzip に対応
 # ヘルス / Prometheus: /healthz, /metrics
+# 詳細ヘルス(レポート読込): /healthz?deep=1
 
 # バージョン比較 + CI ゲート
 ./proctor diff --base v1.json --current v2.json
+./proctor diff --base v1.json --current v2.json --significant-only
 ./proctor gate --current v2.json --config gate.yaml
 
 # Judge-人間アラインメント(データセットに人間ラベルが必要)
