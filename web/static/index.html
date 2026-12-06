@@ -41,7 +41,7 @@
   .sample { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; }
   .sample-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
   .sample-header h2 { font-size: 16px; flex: 1; }
-  .sample-header select { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+  .sample-header select, .sample-header input { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
   .sample-header .input { color: var(--muted); font-size: 12px; width: 100%; }
 
   .metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
@@ -121,42 +121,57 @@ async function loadDiff() {
     const res = await fetch('api/diff');
     if (!res.ok) return;
     diffData = await res.json();
-    renderDiff('all');
+    renderDiff();
   } catch (e) {
     // Diff view is optional; ignore failures.
   }
 }
 
-function renderDiff(filter) {
+function renderDiff() {
   const el = document.getElementById('diff');
   if (!diffData) return;
-  const all = diffData.items || [];
-  let items = all;
-  if (filter === 'rc_changed') {
-    items = all.filter(it => it.root_cause_changed);
-  } else if (filter && filter !== 'all') {
-    items = all.filter(it => it.change === filter);
-  }
-  const count = kind => items.filter(it => it.change === kind).length;
-  const addedFailed = items.filter(it => it.change === 'added' && it.to === 'FAIL').length;
   const opts = [['all', 'all'], ['regressed', 'regressed'], ['fixed', 'fixed'],
     ['removed', 'removed'], ['added', 'added'], ['rc_changed', 'root cause changed']];
   let html = '<div class="sample"><div class="sample-header"><h2>Diff vs base</h2>' +
-    '<select id="diff-filter" onchange="renderDiff(this.value)">' +
-    opts.map(([v, label]) => '<option value="' + v + '"' + (filter === v ? ' selected' : '') + '>' + label + '</option>').join('') +
-    '</select></div>';
-  html += '<div class="sub">' +
+    '<select id="diff-filter">' +
+    opts.map(([v, label]) => '<option value="' + v + '">' + label + '</option>').join('') +
+    '</select>' +
+    '<input id="diff-query" type="search" placeholder="filter sample…">' +
+    '</div><div class="sub" id="diff-summary"></div><div id="diff-body"></div></div>';
+  el.innerHTML = html;
+  document.getElementById('diff-filter').addEventListener('change', renderDiffBody);
+  document.getElementById('diff-query').addEventListener('input', renderDiffBody);
+  renderDiffBody();
+}
+
+function renderDiffBody() {
+  const all = diffData.items || [];
+  const filter = document.getElementById('diff-filter').value;
+  const query = document.getElementById('diff-query').value.toLowerCase();
+  let items = all;
+  if (filter === 'rc_changed') {
+    items = items.filter(it => it.root_cause_changed);
+  } else if (filter && filter !== 'all') {
+    items = items.filter(it => it.change === filter);
+  }
+  if (query) {
+    items = items.filter(it => String(it.sample || '').toLowerCase().includes(query));
+  }
+  const count = kind => items.filter(it => it.change === kind).length;
+  const addedFailed = items.filter(it => it.change === 'added' && it.to === 'FAIL').length;
+  document.getElementById('diff-summary').textContent =
     count('regressed') + ' regressed · ' +
     count('fixed') + ' fixed · ' +
     count('removed') + ' removed · ' +
     count('added') + ' added · ' +
-    addedFailed + ' added-failing</div>';
+    addedFailed + ' added-failing';
+
+  const body = document.getElementById('diff-body');
   if (!items.length) {
-    html += '<div class="ttext">No sample changes.</div></div>';
-    el.innerHTML = html;
+    body.innerHTML = '<div class="ttext">' + (all.length ? 'No matching samples.' : 'No sample changes.') + '</div>';
     return;
   }
-  html += '<table class="samples-table"><tr><th>Sample</th><th>From</th><th>To</th><th>Change</th><th>Root cause</th><th>RC changed</th></tr>';
+  let html = '<table class="samples-table"><tr><th>Sample</th><th>From</th><th>To</th><th>Change</th><th>Root cause</th><th>RC changed</th></tr>';
   for (const it of items) {
     const bad = it.change === 'regressed' || it.change === 'removed' ||
       (it.change === 'added' && it.to === 'FAIL');
@@ -172,8 +187,8 @@ function renderDiff(filter) {
       '<td>' + rc + '</td>' +
       '<td>' + (it.root_cause_changed ? 'yes' : 'no') + '</td></tr>';
   }
-  html += '</table></div>';
-  el.innerHTML = html;
+  html += '</table>';
+  body.innerHTML = html;
 }
 
 function render(rep) {
