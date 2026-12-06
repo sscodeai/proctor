@@ -68,6 +68,7 @@
 - **V1 vs V2 diff** — 悪化 / 改善 / 追加 / 削除 + 根本原因の変化検出
 - **CI ゲート** — `--config gate.yaml`、終了コード 0/1
 - **可視化 UI** — 依存ゼロの Web ダッシュボード(バイナリに内蔵)
+- **ヘルス / メトリクス** — `/healthz` と Prometheus `/metrics`
 - **モデル × データセット行列**(`compare`) — 複数モデルを複数データセットで比較、最適を自動選択
 - **OpenAI 互換 LLM judge** — 任意のエンドポイントで動作(deepseek、openrouter など)
 
@@ -88,6 +89,11 @@ export LLM_MODEL=deepseek-chat
 # 任意: ドルコスト見積もりを有効化
 # export LLM_INPUT_PRICE_PER_MTOK=0.27
 # export LLM_OUTPUT_PRICE_PER_MTOK=1.10
+# 任意: 構造化出力 / function calling
+# export LLM_JSON_MODE=1
+# export LLM_RESPONSE_FORMAT='{"type":"json_object"}'
+# export LLM_TOOLS='[{"type":"function","function":{"name":"verdict"}}]'
+# export LLM_TOOL_CHOICE='"auto"'
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # 並列・キャッシュ・レート制限
 
@@ -121,6 +127,8 @@ export LLM_MODEL=deepseek-chat
 ./proctor migrate --report old-reports/ --out migrated/
 # 再帰
 ./proctor migrate --report old-reports/ --out migrated/ --recursive
+# 並列ワーカー
+./proctor migrate --report old-reports/ --out migrated/ --workers 8
 # 書き込みせず検証
 ./proctor migrate --report old.json --out v1.json --dry-run
 
@@ -136,6 +144,7 @@ export LLM_MODEL=deepseek-chat
 # 根本原因フィルタ: /api/diff?root_cause=wrong_tool&root_cause_changed=1
 # サンプルフィルタ: /api/diff?sample=order
 # レポート API は ETag と gzip に対応
+# ヘルス / Prometheus: /healthz, /metrics
 
 # バージョン比較 + CI ゲート
 ./proctor diff --base v1.json --current v2.json

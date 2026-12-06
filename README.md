@@ -68,6 +68,7 @@ Three questions every agent team needs answered — and most eval tools only ans
 - **V1 vs V2 diff** — regressed / fixed / added / removed + root-cause change detection
 - **CI gate** — `--config gate.yaml`, exit code 0/1
 - **Visualization UI** — zero-dependency web dashboard (embedded in the binary)
+- **Health / metrics** — `/healthz` and Prometheus `/metrics`
 - **Model × dataset matrix** (`compare`) — compare multiple models across datasets, auto-picks the best
 - **OpenAI-compatible LLM judge** — works with any endpoint (deepseek, openrouter, ...)
 
@@ -88,6 +89,11 @@ export LLM_MODEL=deepseek-chat
 # optional: enable dollar cost estimates
 # export LLM_INPUT_PRICE_PER_MTOK=0.27
 # export LLM_OUTPUT_PRICE_PER_MTOK=1.10
+# optional: structured output / function calling
+# export LLM_JSON_MODE=1
+# export LLM_RESPONSE_FORMAT='{"type":"json_object"}'
+# export LLM_TOOLS='[{"type":"function","function":{"name":"verdict"}}]'
+# export LLM_TOOL_CHOICE='"auto"'
 ./proctor eval --dataset examples/golden.json --format json --out report.json --judge --commit v1 \
   --parallel 4 --cache .cache --rps 10   # concurrent, cached, rate-limited
 
@@ -121,6 +127,8 @@ The same `judges` shape is accepted as YAML.
 ./proctor migrate --report old-reports/ --out migrated/
 # Recursive
 ./proctor migrate --report old-reports/ --out migrated/ --recursive
+# Parallel workers
+./proctor migrate --report old-reports/ --out migrated/ --workers 8
 # Validate without writing
 ./proctor migrate --report old.json --out v1.json --dry-run
 
@@ -136,6 +144,7 @@ The same `judges` shape is accepted as YAML.
 # Root cause filters: /api/diff?root_cause=wrong_tool&root_cause_changed=1
 # Sample filter: /api/diff?sample=order
 # Report API supports ETag and gzip responses
+# Health / Prometheus: /healthz, /metrics
 
 # Version compare + CI gate
 ./proctor diff --base v1.json --current v2.json
