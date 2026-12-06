@@ -175,7 +175,12 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no report configured", http.StatusServiceUnavailable)
 		return
 	}
-	if _, err := report.LoadReport(s.ReportPath); err != nil {
+	if r.URL.Query().Get("deep") == "1" {
+		if _, err := report.LoadReport(s.ReportPath); err != nil {
+			http.Error(w, fmt.Sprintf("report unavailable: %v", err), http.StatusServiceUnavailable)
+			return
+		}
+	} else if _, err := os.Stat(s.ReportPath); err != nil {
 		http.Error(w, fmt.Sprintf("report unavailable: %v", err), http.StatusServiceUnavailable)
 		return
 	}

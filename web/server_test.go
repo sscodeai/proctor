@@ -161,6 +161,24 @@ func TestHandlerHealthAndMetrics(t *testing.T) {
 	}
 }
 
+func TestHealthCheckDoesNotParseByDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(path, []byte("not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{ReportPath: path}).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("liveness should only stat the file, got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz?deep=1", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("deep health should parse the report, got %d", rec.Code)
+	}
+}
+
 func TestHandlerSecurityHeaders(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "report.json")
