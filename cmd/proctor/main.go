@@ -860,6 +860,7 @@ func runDiff(args []string) error {
 	base := fs.String("base", "", "base report JSON (V1)")
 	current := fs.String("current", "", "current report JSON (V2)")
 	out := fs.String("out", "", "output file (default stdout)")
+	significantOnly := fs.Bool("significant-only", false, "only fail on statistically significant regressions")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -886,19 +887,26 @@ func runDiff(args []string) error {
 		w = f
 	}
 
-	fmt.Fprintf(w, "%-24s %-6s -> %-6s %-10s %s\n", "Sample", "V1", "V2", "Change", "RC Changed")
-	fmt.Fprintln(w, "----------------------------------------")
+	fmt.Fprintf(w, "%-24s %-6s -> %-6s %-15s %-10s %-5s %s\n", "Sample", "V1", "V2", "Pass Rate", "Change", "Sig", "RC")
+	fmt.Fprintln(w, "------------------------------------------------------------------------")
 	for _, it := range items {
-		fmt.Fprintf(w, "%-24s %-6s -> %-6s %-10s %v\n", it.Sample, it.From, it.To, it.Change, it.RootCauseChanged)
+		fmt.Fprintf(w, "%-24s %-6s -> %-6s %-15s %-10s %-5v %v\n",
+			it.Sample, it.From, it.To,
+			fmt.Sprintf("%.0f%% -> %.0f%%", it.FromPassRate*100, it.ToPassRate*100),
+			it.Change, it.Significant, it.RootCauseChanged)
 	}
 
 	// Summary counts.
 	summary := report.SummarizeDiff(items)
-	fmt.Fprintf(w, "\n%d regressed, %d fixed, %d removed, %d added-and-failing\n",
-		summary.Regressed, summary.Fixed, summary.Removed, summary.AddedFailed)
-	if summary.Regressed > 0 || summary.Removed > 0 || summary.AddedFailed > 0 {
+	fmt.Fprintf(w, "\n%d regressed (%d significant), %d fixed, %d removed, %d added-and-failing\n",
+		summary.Regressed, summary.SignificantRegressed, summary.Fixed, summary.Removed, summary.AddedFailed)
+	failRegressed := summary.Regressed
+	if *significantOnly {
+		failRegressed = summary.SignificantRegressed
+	}
+	if failRegressed > 0 || summary.Removed > 0 || summary.AddedFailed > 0 {
 		return fmt.Errorf("diff: %d regressed, %d removed, %d added-and-failing sample(s)",
-			summary.Regressed, summary.Removed, summary.AddedFailed)
+			failRegressed, summary.Removed, summary.AddedFailed)
 	}
 	return nil
 }

@@ -3,29 +3,35 @@ package report
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 )
 
 // DiffItem is one sample's status change between V1 and V2.
 type DiffItem struct {
-	Sample           string `json:"sample"`
-	From             string `json:"from"` // "PASS" | "FAIL"
-	To               string `json:"to"`
-	Change           string `json:"change"` // regressed | fixed | unchanged | added | removed
-	FromRootCause    string `json:"from_root_cause,omitempty"`
-	ToRootCause      string `json:"to_root_cause,omitempty"`
-	RootCauseChanged bool   `json:"root_cause_changed,omitempty"`
+	Sample           string  `json:"sample"`
+	From             string  `json:"from"` // "PASS" | "FAIL"
+	To               string  `json:"to"`
+	Change           string  `json:"change"` // regressed | fixed | unchanged | added | removed
+	FromPassRate     float64 `json:"from_pass_rate,omitempty"`
+	ToPassRate       float64 `json:"to_pass_rate,omitempty"`
+	PassRateDelta    float64 `json:"pass_rate_delta,omitempty"`
+	Significant      bool    `json:"significant,omitempty"`
+	FromRootCause    string  `json:"from_root_cause,omitempty"`
+	ToRootCause      string  `json:"to_root_cause,omitempty"`
+	RootCauseChanged bool    `json:"root_cause_changed,omitempty"`
 }
 
 // DiffSummary is the machine-readable result of comparing two reports.
 type DiffSummary struct {
-	Items       []DiffItem `json:"items"`
-	Regressed   int        `json:"regressed"`
-	Fixed       int        `json:"fixed"`
-	Removed     int        `json:"removed"`
-	Added       int        `json:"added"`
-	AddedFailed int        `json:"added_failed"`
+	Items                []DiffItem `json:"items"`
+	Regressed            int        `json:"regressed"`
+	SignificantRegressed int        `json:"significant_regressed"`
+	Fixed                int        `json:"fixed"`
+	Removed              int        `json:"removed"`
+	Added                int        `json:"added"`
+	AddedFailed          int        `json:"added_failed"`
 }
 
 // SummarizeDiff classifies and counts diff items.
@@ -35,6 +41,9 @@ func SummarizeDiff(items []DiffItem) DiffSummary {
 		switch {
 		case it.Change == "regressed":
 			s.Regressed++
+			if it.Significant {
+				s.SignificantRegressed++
+			}
 		case it.Change == "fixed":
 			s.Fixed++
 		case it.Change == "removed":
@@ -97,11 +106,19 @@ func Diff(v1, v2 *Report) []DiffItem {
 			if s2.Attribution != nil {
 				toRC = string(s2.Attribution.RootCause.Category)
 			}
-			rcChanged := fromRC != "" && toRC != "" && fromRC != toRC
+			fromX, fromN := samplePassStats(s1)
+			toX, toN := samplePassStats(s2)
+			fromRate := float64(fromX) / float64(fromN)
+			toRate := float64(toX) / float64(toN)
+			sig := change != "unchanged" && significantRateChange(fromX, fromN, toX, toN)
 			out = append(out, DiffItem{
 				Sample: name, From: status(s1.Passed), To: status(s2.Passed),
-				Change: change, FromRootCause: fromRC, ToRootCause: toRC,
-				RootCauseChanged: rcChanged,
+				Change:       change,
+				FromPassRate: fromRate, ToPassRate: toRate,
+				PassRateDelta: toRate - fromRate,
+				Significant:   sig,
+				FromRootCause: fromRC, ToRootCause: toRC,
+				RootCauseChanged: fromRC != "" && toRC != "" && fromRC != toRC,
 			})
 		}
 	}
@@ -206,4 +223,32 @@ func status(passed bool) string {
 		return "PASS"
 	}
 	return "FAIL"
+}
+
+func samplePassStats(s SampleReport) (passed, total int) {
+	if s.Repeats > 0 {
+		return s.PassCount, s.Repeats
+	}
+	if s.Passed {
+		return 1, 1
+	}
+	return 0, 1
+}
+
+// significantRateChange uses a two-proportion z-test at roughly 95%
+// confidence. With fewer than two runs per side we cannot estimate variance,
+// so a status change is treated as significant for compatibility.
+func significantRateChange(x1, n1, x2, n2 int) bool {
+	p1 := float64(x1) / float64(n1)
+	p2 := float64(x2) / float64(n2)
+	if n1 < 2 || n2 < 2 {
+		return p1 != p2
+	}
+	pooled := float64(x1+x2) / float64(n1+n2)
+	se := math.Sqrt(pooled * (1 - pooled) * (1/float64(n1) + 1/float64(n2)))
+	if se == 0 {
+		return p1 != p2
+	}
+	z := math.Abs(p2-p1) / se
+	return z >= 1.96
 }

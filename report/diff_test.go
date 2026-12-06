@@ -1,6 +1,7 @@
 package report
 
 import (
+	"math"
 	"os"
 	"testing"
 
@@ -25,14 +26,43 @@ func TestDiffRemovedAndAdded(t *testing.T) {
 	}
 }
 
+func TestDiffSignificance(t *testing.T) {
+	base := &Report{Samples: []SampleReport{{Sample: "s", Passed: true, Repeats: 10, PassCount: 8, PassRate: 0.8}}}
+	current := &Report{Samples: []SampleReport{{Sample: "s", Passed: false, Repeats: 10, PassCount: 2, PassRate: 0.2}}}
+	items := Diff(base, current)
+	if len(items) != 1 || items[0].Change != "regressed" || !items[0].Significant {
+		t.Fatalf("expected significant regression: %+v", items)
+	}
+	if math.Abs(items[0].PassRateDelta-(-0.6)) > 1e-9 {
+		t.Errorf("delta: %f", items[0].PassRateDelta)
+	}
+
+	current.Samples[0].PassCount = 5
+	current.Samples[0].PassRate = 0.5
+	items = Diff(base, current)
+	if len(items) != 1 || items[0].Change != "regressed" || items[0].Significant {
+		t.Errorf("expected non-significant regression: %+v", items)
+	}
+
+	// Single-run reports cannot estimate variance; a status change is
+	// treated as significant for backward compatibility.
+	items = Diff(
+		&Report{Samples: []SampleReport{{Sample: "s", Passed: true}}},
+		&Report{Samples: []SampleReport{{Sample: "s", Passed: false}}},
+	)
+	if len(items) != 1 || !items[0].Significant {
+		t.Errorf("expected single-run change to be significant: %+v", items)
+	}
+}
+
 func TestSummarizeDiff(t *testing.T) {
 	s := SummarizeDiff([]DiffItem{
-		{Sample: "a", Change: "regressed", To: "FAIL"},
+		{Sample: "a", Change: "regressed", To: "FAIL", Significant: true},
 		{Sample: "b", Change: "fixed", To: "PASS"},
 		{Sample: "c", Change: "removed"},
 		{Sample: "d", Change: "added", To: "FAIL"},
 	})
-	if s.Regressed != 1 || s.Fixed != 1 || s.Removed != 1 || s.Added != 1 || s.AddedFailed != 1 {
+	if s.Regressed != 1 || s.SignificantRegressed != 1 || s.Fixed != 1 || s.Removed != 1 || s.Added != 1 || s.AddedFailed != 1 {
 		t.Errorf("unexpected summary: %+v", s)
 	}
 }
