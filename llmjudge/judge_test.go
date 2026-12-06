@@ -87,6 +87,74 @@ func TestChatRejectsTruncatedResponse(t *testing.T) {
 	}
 }
 
+func TestChatJSONMode(t *testing.T) {
+	var gotResponseFormat map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ResponseFormat map[string]any `json:"response_format"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotResponseFormat = req.ResponseFormat
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":"{\"passed\":true}"}}]}`))
+	}))
+	defer srv.Close()
+
+	c, err := New(Options{BaseURL: srv.URL, APIKey: "k", Model: "m", JSONMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Judge()(context.Background(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	if gotResponseFormat["type"] != "json_object" {
+		t.Errorf("response_format: %+v", gotResponseFormat)
+	}
+}
+
+func TestChatToolCallArguments(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"tool_calls","message":{"content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"verdict","arguments":{"passed":true,"score":1,"reason":"ok"}}}]}}]}`))
+	}))
+	defer srv.Close()
+
+	c, err := New(Options{BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Judge()(context.Background(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"passed":true`) {
+		t.Errorf("tool-call arguments not returned: %q", out)
+	}
+}
+
+func TestFromEnvStructuredOptions(t *testing.T) {
+	t.Setenv("LLM_BASE_URL", "http://example")
+	t.Setenv("LLM_API_KEY", "k")
+	t.Setenv("LLM_JSON_MODE", "true")
+	t.Setenv("LLM_RESPONSE_FORMAT", `{"type":"json_object"}`)
+	t.Setenv("LLM_TOOLS", `[{"type":"function","function":{"name":"verdict"}}]`)
+	t.Setenv("LLM_TOOL_CHOICE", `"auto"`)
+	c, err := FromEnvModel("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.opts.JSONMode || len(c.opts.ResponseFormat) == 0 || len(c.opts.Tools) == 0 || len(c.opts.ToolChoice) == 0 {
+		t.Errorf("structured options not loaded: %+v", c.opts)
+	}
+}
+
+func TestFromEnvRejectsBadStructuredJSON(t *testing.T) {
+	t.Setenv("LLM_BASE_URL", "http://example")
+	t.Setenv("LLM_API_KEY", "k")
+	t.Setenv("LLM_RESPONSE_FORMAT", "not json")
+	if _, err := FromEnvModel("m"); err == nil {
+		t.Fatal("expected invalid JSON error")
+	}
+}
+
 func TestCacheNamespaceIncludesModel(t *testing.T) {
 	a := &Client{opts: Options{BaseURL: "u", Model: "a"}}
 	b := &Client{opts: Options{BaseURL: "u", Model: "b"}}
