@@ -67,6 +67,14 @@ func TestSkippedMetricExcludedFromSummary(t *testing.T) {
 	}
 }
 
+func TestFillSampleStats(t *testing.T) {
+	r := &Report{Samples: []SampleReport{{Sample: "s"}}}
+	FillSampleStats(r, map[string]SampleStats{"s": {Repeats: 4, PassCount: 3}})
+	if r.Samples[0].Repeats != 4 || r.Samples[0].PassCount != 3 || r.Samples[0].PassRate != 0.75 {
+		t.Errorf("stats not filled: %+v", r.Samples[0])
+	}
+}
+
 func TestWriteMarkdown(t *testing.T) {
 	perSample := map[string][]trajectory.Result{
 		"s1": {

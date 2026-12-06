@@ -27,6 +27,28 @@ type SampleReport struct {
 	Results     []trajectory.Result      `json:"results"`
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 	Passed      bool                     `json:"passed"`
+	Repeats     int                      `json:"repeats,omitempty"`
+	PassCount   int                      `json:"pass_count,omitempty"`
+	PassRate    float64                  `json:"pass_rate,omitempty"`
+}
+
+// SampleStats carries repeated-run statistics for one sample.
+type SampleStats struct {
+	Repeats   int
+	PassCount int
+}
+
+// FillSampleStats attaches repeated-run statistics to a report.
+func FillSampleStats(r *Report, stats map[string]SampleStats) {
+	for i := range r.Samples {
+		st, ok := stats[r.Samples[i].Sample]
+		if !ok || st.Repeats <= 0 {
+			continue
+		}
+		r.Samples[i].Repeats = st.Repeats
+		r.Samples[i].PassCount = st.PassCount
+		r.Samples[i].PassRate = float64(st.PassCount) / float64(st.Repeats)
+	}
 }
 
 // MetricSummary aggregates one metric across all samples.

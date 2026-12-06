@@ -634,6 +634,7 @@ func runEval(args []string) error {
 	juryModels := fs.String("jury-models", "", "comma-separated models for a multi-model jury (implies --judge; uses LLM_BASE_URL/LLM_API_KEY)")
 	juryConfig := fs.String("jury-config", "", "JSON config with per-judge model/base_url/api_key/api_key_env (implies --judge)")
 	parallel := fs.Int("parallel", 4, "number of samples evaluated concurrently")
+	repeats := fs.Int("repeats", 1, "number of repeated evaluations per sample (judge stability)")
 	cacheDir := fs.String("cache", "", "judge cache dir (reproducibility; default .cache/ when --judge)")
 	noCache := fs.Bool("no-cache", false, "disable the judge cache (overrides --cache/default)")
 	rps := fs.Float64("rps", 0, "rate limit judge calls per second (0 = unlimited)")
@@ -655,6 +656,9 @@ func runEval(args []string) error {
 	}
 	if *parallel < 1 {
 		return fmt.Errorf("--parallel must be >= 1")
+	}
+	if *repeats < 1 {
+		return fmt.Errorf("--repeats must be >= 1")
 	}
 	switch *format {
 	case "json", "markdown", "md":
@@ -711,10 +715,12 @@ func runEval(args []string) error {
 		s   trajectory.Sample
 	}
 	type sampleResult struct {
-		idx     int
-		results []trajectory.Result
-		attr    attribution.Attribution
-		err     error
+		idx             int
+		results         []trajectory.Result
+		attr            attribution.Attribution
+		samplePassCount int
+		repeats         int
+		err             error
 	}
 
 	jobs := make(chan sampleJob)
@@ -728,17 +734,34 @@ func runEval(args []string) error {
 			defer wg.Done()
 			for job := range jobs {
 				s := job.s
-				results, err := metrics.RunAll(ctx, s, metricSet)
+				runs, err := metrics.RunRepeats(ctx, s, metricSet, *repeats)
 				if err != nil {
 					resultsCh <- sampleResult{idx: job.idx, err: fmt.Errorf("evaluate %q: %w", s.Name, err)}
 					continue
 				}
+				results := metrics.AggregateRuns(runs)
 				a, err := analyzer.Analyze(ctx, s, results)
 				if err != nil {
 					resultsCh <- sampleResult{idx: job.idx, err: fmt.Errorf("attribute %q: %w", s.Name, err)}
 					continue
 				}
-				resultsCh <- sampleResult{idx: job.idx, results: results, attr: a}
+				samplePasses := 0
+				for _, run := range runs {
+					passed := true
+					for _, r := range run {
+						if !r.Passed {
+							passed = false
+							break
+						}
+					}
+					if passed {
+						samplePasses++
+					}
+				}
+				resultsCh <- sampleResult{
+					idx: job.idx, results: results, attr: a,
+					samplePassCount: samplePasses, repeats: len(runs),
+				}
 			}
 		}()
 	}
@@ -760,6 +783,7 @@ func runEval(args []string) error {
 	perSample := map[string][]trajectory.Result{}
 	attribs := map[string]*attribution.Attribution{}
 	stepsMap := map[string][]trajectory.Step{}
+	sampleStats := map[string]report.SampleStats{}
 	var evalErrs []error
 	for res := range resultsCh {
 		if res.err != nil {
@@ -769,6 +793,7 @@ func runEval(args []string) error {
 		s := samples[res.idx]
 		perSample[s.Name] = res.results
 		stepsMap[s.Name] = s.EffectiveSteps()
+		sampleStats[s.Name] = report.SampleStats{Repeats: res.repeats, PassCount: res.samplePassCount}
 		if len(res.attr.KeyFailures) > 0 || res.attr.RootCause.Category != attribution.CauseUnknown {
 			a := res.attr
 			attribs[s.Name] = &a
@@ -780,6 +805,7 @@ func runEval(args []string) error {
 
 	r := report.Build(*commit, perSample, attribs, stepsMap)
 	report.FillMeta(&r, samples)
+	report.FillSampleStats(&r, sampleStats)
 
 	// Report usage.
 	if calls, totalMS, inTok, outTok, cost := meter.Snapshot(); calls > 0 {

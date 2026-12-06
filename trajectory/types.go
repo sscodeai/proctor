@@ -177,13 +177,17 @@ func stepsFromTurns(turns []Turn) []Step {
 
 // Result is the outcome of one metric against one sample.
 type Result struct {
-	Metric  string  `json:"metric"`
-	Passed  bool    `json:"passed"`
-	Score   float64 `json:"score"`             // normalized 0..1
-	Reason  string  `json:"reason,omitempty"`  // human-readable explanation
-	StepIdx int     `json:"step_idx"`          // step located by a metric, -1 when none
-	Located bool    `json:"located,omitempty"` // true when StepIdx was explicitly set by a locating metric
-	Skipped bool    `json:"skipped,omitempty"` // metric had no applicable input; excluded from summaries
+	Metric      string  `json:"metric"`
+	Passed      bool    `json:"passed"`
+	Score       float64 `json:"score"`                // normalized 0..1
+	Reason      string  `json:"reason,omitempty"`     // human-readable explanation
+	StepIdx     int     `json:"step_idx"`             // step located by a metric, -1 when none
+	Located     bool    `json:"located,omitempty"`    // true when StepIdx was explicitly set by a locating metric
+	Skipped     bool    `json:"skipped,omitempty"`    // metric had no applicable input; excluded from summaries
+	Repeats     int     `json:"repeats,omitempty"`    // repeated evaluations in this aggregate
+	PassCount   int     `json:"pass_count,omitempty"` // number of repeated runs that passed
+	PassRate    float64 `json:"pass_rate,omitempty"`  // PassCount / Repeats
+	ScoreStdDev float64 `json:"score_stddev,omitempty"`
 }
 
 // Report is the top-level outcome of evaluating a dataset with a set of
