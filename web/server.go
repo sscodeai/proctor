@@ -56,6 +56,8 @@ func (s *Server) handler() http.Handler {
 	}
 	mux.HandleFunc(base+"api/report", s.handleReport)
 	mux.HandleFunc(base+"api/diff", s.handleDiff)
+	mux.HandleFunc(base+"healthz", s.handleHealthz)
+	mux.HandleFunc(base+"metrics", s.handleMetrics)
 	// Static assets (embedded). Strip the proxy prefix so the embedded
 	// "static/..." paths resolve under a non-root BasePath too.
 	var staticHandler http.Handler = http.FileServer(http.FS(staticFS))
@@ -166,6 +168,67 @@ func filterDiffSummary(s report.DiffSummary, rawChange, rawRootCause, rawRCChang
 		items = append(items, it)
 	}
 	return report.SummarizeDiff(items)
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if s.ReportPath == "" {
+		http.Error(w, "no report configured", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err := report.LoadReport(s.ReportPath); err != nil {
+		http.Error(w, fmt.Sprintf("report unavailable: %v", err), http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	rep, err := report.LoadReport(s.ReportPath)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("load report: %v", err), http.StatusInternalServerError)
+		return
+	}
+	var b strings.Builder
+	b.WriteString("# HELP proctor_report_loaded Whether the report loaded successfully.\n")
+	b.WriteString("# TYPE proctor_report_loaded gauge\n")
+	b.WriteString("proctor_report_loaded 1\n")
+	b.WriteString("# HELP proctor_report_samples Number of samples in the report.\n")
+	b.WriteString("# TYPE proctor_report_samples gauge\n")
+	fmt.Fprintf(&b, "proctor_report_samples %d\n", len(rep.Samples))
+	b.WriteString("# HELP proctor_report_failed Whether any sample failed.\n")
+	b.WriteString("# TYPE proctor_report_failed gauge\n")
+	failed := 0
+	if rep.Failed {
+		failed = 1
+	}
+	fmt.Fprintf(&b, "proctor_report_failed %d\n", failed)
+	b.WriteString("# HELP proctor_metric_pass_rate Metric pass rate (0..1).\n")
+	b.WriteString("# TYPE proctor_metric_pass_rate gauge\n")
+	for _, ms := range rep.Summary {
+		fmt.Fprintf(&b, "proctor_metric_pass_rate{metric=%s} %g\n", promLabel(ms.Metric), ms.PassRate)
+	}
+	b.WriteString("# HELP proctor_metric_mean_score Metric mean score (0..1).\n")
+	b.WriteString("# TYPE proctor_metric_mean_score gauge\n")
+	for _, ms := range rep.Summary {
+		fmt.Fprintf(&b, "proctor_metric_mean_score{metric=%s} %g\n", promLabel(ms.Metric), ms.MeanScore)
+	}
+	if rep.Usage != nil {
+		b.WriteString("# HELP proctor_judge_calls Number of judge LLM calls.\n")
+		b.WriteString("# TYPE proctor_judge_calls counter\n")
+		fmt.Fprintf(&b, "proctor_judge_calls %d\n", rep.Usage.LLMCalls)
+		b.WriteString("# HELP proctor_judge_tokens_total Judge tokens by direction.\n")
+		b.WriteString("# TYPE proctor_judge_tokens_total counter\n")
+		fmt.Fprintf(&b, "proctor_judge_tokens_total{direction=\"input\"} %d\n", rep.Usage.InputTokens)
+		fmt.Fprintf(&b, "proctor_judge_tokens_total{direction=\"output\"} %d\n", rep.Usage.OutputTokens)
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func promLabel(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	return `"` + r.Replace(s) + `"`
 }
 
 func basicAuth(creds string, next http.Handler) http.Handler {

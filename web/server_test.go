@@ -112,6 +112,55 @@ func TestHandlerGzipAndETag(t *testing.T) {
 	}
 }
 
+func TestHandlerHealthAndMetrics(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.json")
+	data := `{
+		"schema":"proctor-report/v1",
+		"samples":[{"sample":"s","passed":false,"results":[
+			{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1},
+			{"metric":"tool_correctness","passed":false,"score":0,"step_idx":-1}
+		]}],
+		"summary":[{"metric":"tool_correctness","pass_rate":0.5,"mean_score":0.5,"passed":1,"total":2}],
+		"usage":{"llm_calls":2,"input_tokens":10,"output_tokens":4},
+		"failed":true
+	}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{ReportPath: path}).Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Errorf("healthz: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metrics: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"proctor_report_samples 1",
+		`proctor_metric_pass_rate{metric="tool_correctness"} 0.5`,
+		"proctor_judge_calls 2",
+		"proctor_judge_tokens_total{direction=\"input\"} 10",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q:\n%s", want, body)
+		}
+	}
+
+	h = (&Server{}).Handler()
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("healthz without report: got %d", rec.Code)
+	}
+}
+
 func TestHandlerSecurityHeaders(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "report.json")
