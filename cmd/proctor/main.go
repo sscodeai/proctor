@@ -320,6 +320,8 @@ func runServe(args []string) error {
 	addr := fs.String("addr", "127.0.0.1:8787", "listen address")
 	basePath := fs.String("base", "/", "base path prefix")
 	auth := fs.String("auth", "", `"user:password" HTTP basic auth (recommended when binding a public address)`)
+	authEnv := fs.String("auth-env", "", "environment variable containing user:password")
+	authFile := fs.String("auth-file", "", "file containing user:password")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate file (requires --tls-key)")
 	tlsKey := fs.String("tls-key", "", "TLS private key file (requires --tls-cert)")
 	if err := fs.Parse(args); err != nil {
@@ -342,16 +344,23 @@ func runServe(args []string) error {
 	if *auth != "" && !strings.Contains(*auth, ":") {
 		return fmt.Errorf("--auth must be user:password")
 	}
-	if *auth == "" {
+	authValue, err := resolveAuth(*auth, *authEnv, *authFile)
+	if err != nil {
+		return err
+	}
+	if authValue != "" && !strings.Contains(authValue, ":") {
+		return fmt.Errorf("resolved auth must be user:password")
+	}
+	if authValue == "" {
 		if host, _, err := net.SplitHostPort(*addr); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
-			fmt.Fprintf(os.Stderr, "warning: --addr %s is not loopback and --auth is empty; the report may contain sensitive trajectories\n", *addr)
+			fmt.Fprintf(os.Stderr, "warning: --addr %s is not loopback and auth is empty; the report may contain sensitive trajectories\n", *addr)
 		}
 	}
 	srv := &web.Server{
 		ReportPath:     *reportPath,
 		BaseReportPath: *baseReport,
 		BasePath:       *basePath,
-		BasicAuth:      *auth,
+		BasicAuth:      authValue,
 	}
 	scheme := "http"
 	if *tlsCert != "" {
@@ -369,6 +378,33 @@ func validateTLS(cert, key string) error {
 		return fmt.Errorf("--tls-cert and --tls-key must be set together")
 	}
 	return nil
+}
+
+func resolveAuth(auth, envName, fileName string) (string, error) {
+	set := 0
+	for _, v := range []string{auth, envName, fileName} {
+		if v != "" {
+			set++
+		}
+	}
+	if set > 1 {
+		return "", fmt.Errorf("--auth, --auth-env and --auth-file are mutually exclusive")
+	}
+	if envName != "" {
+		v := os.Getenv(envName)
+		if v == "" {
+			return "", fmt.Errorf("--auth-env %s is empty", envName)
+		}
+		return v, nil
+	}
+	if fileName != "" {
+		data, err := os.ReadFile(fileName)
+		if err != nil {
+			return "", fmt.Errorf("read --auth-file: %w", err)
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+	return auth, nil
 }
 
 // buildJudge constructs a JudgeFunc from env if LLM creds exist, else nil.
