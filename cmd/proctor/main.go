@@ -886,11 +886,15 @@ func runMigrate(args []string) error {
 	format := fs.String("format", "json", "output format: json | markdown")
 	recursive := fs.Bool("recursive", false, "recurse into subdirectories when --report is a directory")
 	dryRun := fs.Bool("dry-run", false, "validate reports without writing output")
+	workers := fs.Int("workers", 4, "parallel workers for directory migration")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *reportPath == "" {
 		return fmt.Errorf("--report is required")
+	}
+	if *workers < 1 {
+		return fmt.Errorf("--workers must be >= 1")
 	}
 	switch *format {
 	case "json", "markdown", "md":
@@ -911,7 +915,7 @@ func runMigrate(args []string) error {
 				return err
 			}
 		}
-		migrated, failed := 0, 0
+		var jobs []migrateJob
 		if *recursive {
 			err := filepath.WalkDir(*reportPath, func(path string, d iofs.DirEntry, walkErr error) error {
 				if walkErr != nil {
@@ -924,18 +928,10 @@ func runMigrate(args []string) error {
 				if err != nil {
 					return err
 				}
-				outPath := filepath.Join(*out, migrateOutputName(rel, *format))
-				if !*dryRun {
-					if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-						return err
-					}
-				}
-				if err := migrateReportFile(path, outPath, *format, *dryRun); err != nil {
-					failed++
-					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", path, err)
-					return nil
-				}
-				migrated++
+				jobs = append(jobs, migrateJob{
+					in:  path,
+					out: filepath.Join(*out, migrateOutputName(rel, *format)),
+				})
 				return nil
 			})
 			if err != nil {
@@ -950,16 +946,13 @@ func runMigrate(args []string) error {
 				if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
 					continue
 				}
-				inPath := filepath.Join(*reportPath, entry.Name())
-				outPath := filepath.Join(*out, migrateOutputName(entry.Name(), *format))
-				if err := migrateReportFile(inPath, outPath, *format, *dryRun); err != nil {
-					failed++
-					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", inPath, err)
-					continue
-				}
-				migrated++
+				jobs = append(jobs, migrateJob{
+					in:  filepath.Join(*reportPath, entry.Name()),
+					out: filepath.Join(*out, migrateOutputName(entry.Name(), *format)),
+				})
 			}
 		}
+		migrated, failed := runMigrateJobs(jobs, *workers, *format, *dryRun)
 		if failed > 0 {
 			return fmt.Errorf("migrate: %d file(s) failed", failed)
 		}
@@ -967,6 +960,54 @@ func runMigrate(args []string) error {
 		return nil
 	}
 	return migrateReportFile(*reportPath, *out, *format, *dryRun)
+}
+
+type migrateJob struct {
+	in  string
+	out string
+}
+
+func runMigrateJobs(jobs []migrateJob, workers int, format string, dryRun bool) (migrated, failed int) {
+	if len(jobs) == 0 {
+		return 0, 0
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	ch := make(chan migrateJob)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range ch {
+				var err error
+				if !dryRun {
+					if mkErr := os.MkdirAll(filepath.Dir(job.out), 0o755); mkErr != nil {
+						err = mkErr
+					}
+				}
+				if err == nil {
+					err = migrateReportFile(job.in, job.out, format, dryRun)
+				}
+				mu.Lock()
+				if err != nil {
+					failed++
+					fmt.Fprintf(os.Stderr, "migrate: %s: %v\n", job.in, err)
+				} else {
+					migrated++
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, job := range jobs {
+		ch <- job
+	}
+	close(ch)
+	wg.Wait()
+	return migrated, failed
 }
 
 func migrateOutputName(name, format string) string {

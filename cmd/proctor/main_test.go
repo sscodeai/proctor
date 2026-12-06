@@ -240,6 +240,63 @@ func TestMigrateDirectoryRecursive(t *testing.T) {
 	}
 }
 
+func TestRunMigrateJobs(t *testing.T) {
+	dir := t.TempDir()
+	inDir := filepath.Join(dir, "in")
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(inDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[]}`
+	var jobs []migrateJob
+	for i := 0; i < 8; i++ {
+		name := fmt.Sprintf("r%d.json", i)
+		in := filepath.Join(inDir, name)
+		if err := os.WriteFile(in, []byte(legacy), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, migrateJob{in: in, out: filepath.Join(outDir, name)})
+	}
+
+	migrated, failed := runMigrateJobs(jobs, 4, "json", false)
+	if migrated != len(jobs) || failed != 0 {
+		t.Fatalf("migrated=%d failed=%d", migrated, failed)
+	}
+	for _, job := range jobs {
+		if _, err := report.LoadReport(job.out); err != nil {
+			t.Errorf("%s: %v", job.out, err)
+		}
+	}
+}
+
+func TestRunMigrateJobsDryRunAndFailure(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.json")
+	out := filepath.Join(dir, "out.json")
+	legacy := `{"samples":[{"sample":"s","results":[{"metric":"tool_correctness","passed":true,"score":1,"step_idx":-1}]}],"summary":[]}`
+	if err := os.WriteFile(in, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	migrated, failed := runMigrateJobs([]migrateJob{{in: in, out: out}}, 2, "json", true)
+	if migrated != 1 || failed != 0 {
+		t.Errorf("dry run: migrated=%d failed=%d", migrated, failed)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("dry run wrote %s", out)
+	}
+
+	migrated, failed = runMigrateJobs([]migrateJob{{in: filepath.Join(dir, "missing.json"), out: out}}, 1, "json", false)
+	if migrated != 0 || failed != 1 {
+		t.Errorf("missing input: migrated=%d failed=%d", migrated, failed)
+	}
+}
+
+func TestMigrateRejectsZeroWorkers(t *testing.T) {
+	if err := runMigrate([]string{"--report", "x", "--workers", "0"}); err == nil {
+		t.Fatal("expected --workers=0 error")
+	}
+}
+
 func TestNormalizeModels(t *testing.T) {
 	got := normalizeModels([]string{"a,b", " b ", "c,", ""})
 	want := []string{"a", "b", "c"}
